@@ -57,6 +57,12 @@ call("plan.summary", {"dxf": "...", "config": "..."})   # 返回 dict
 | `service.import_dxf_b64` | plan | DXF 正文（base64）→ IR ＋ 完整性检查；**与 HTTP `/import-dxf` 同形** | `filename`, `content_base64` | 同 `import_dxf` |
 | `report.assemble_from_pdf` | report | DIALux 报表 PDF → 抽数 → 七块报告；**与 HTTP `/assemble-report` 同形** | `report_pdf` | 同 `assemble_report_pdf` |
 | `service.capabilities` | meta | 能力目录：本表 ＋ 适配器能力声明 | — | `{adapters[], commands[]}` |
+| `workflow.start_parse` | workflow | 提交一次 DXF 解析：立刻返回 run_id，解析在后台跑，可取消 | `project_id`, `dxf` | `{run_id, status}` |
+| `workflow.status` | workflow | 运行清单：阶段、状态、产物、确认快照、回执与事件 | `run_id` | `RunManifest` 的 JSON 形状 |
+| `workflow.confirm` | workflow | 保存用户确认快照并进入 `confirmed`；改确认须开新运行 | `run_id` | `RunManifest` 的 JSON 形状 |
+| `workflow.cancel` | workflow | 请求取消；解析阶段在导入前后停下，确认门立即取消 | `run_id` | `RunManifest` 的 JSON 形状 |
+| `workflow.list` | workflow | 列出运行（可按项目过滤），按最近更新排序 | — | `{runs[]}` |
+| `workflow.artifact` | workflow | 按 `run_id + key` 取产物路径与哈希（只放行清单登记过的产物） | `run_id`, `key` | `{run_id, key, path, bytes, sha256}` |
 
 ## 约定
 
@@ -89,6 +95,20 @@ call("plan.summary", {"dxf": "...", "config": "..."})   # 返回 dict
 为什么：验收原本靠人眼看界面或解析正文；有了这三键，验收可以**读返回值**完成（storytold 的 `ui.inspect` 同思路）。
 现状（2026-10-13）：Hana App 三条路由、独立桌面版三端点与浏览器侧指标板、OptiFlow 的 `/metrics` 类响应都已带 `state`/`evidence`；断言钉在
 `optiflow-workbench-dev/route-integration.mjs`（三条路由各一条）。
+
+## 运行清单（RunManifest，2026-11-24）
+
+工作流的一次运行不再只靠 job 快照回答，而是一份 `runs/<run_id>/manifest.json`：
+
+- **身份**：`run_id` / `project_id` / 原始 `input` / `input_fingerprint`；
+- **确认**：`confirmations` / `confirmation_fingerprint`（改输入或改确认都要能识别成另一次运行）；
+- **阶段**：`queued → parsed → confirmed → selected → inputs_ready → real_results → delivered`，只能向前，允许跳步；
+- **状态**：`queued / running / done / failed / cancelled / interrupted`，与阶段正交；
+- **产物**：每条 `{key, path, bytes, sha256, source, step}`，`source` 区分 `input / prediction / real / report / delivery`，预测与实测不得混用；
+- **回执**：外部动作（解析、真机、交付）的 `{action, ok, detail, raw}`，失败也留；
+- **事件**：阶段与状态变化的时间线，界面不用记两套。
+
+下载只走 `workflow.artifact` / `GET /workflows/{run_id}/artifacts/{key}`：调用方给 key，路径由清单决定；文件被换过（哈希不符）宁可不发。重启时上一个进程留下的 `queued/running` 一律标 `interrupted`，不装还能轮询。
 
 ## 外部注册（`register()`）
 
@@ -158,6 +178,7 @@ register(Command(id="dialux.parse", handler=..., group="dialux",
 - 2026-10-28（判据溯源）：`report.metrics` 每行增 `evidence{standard,table,clause,page_pdf,page_print,quote,status}` —— 判据表每条规则补 `clause`（条款号）与 `quote`（校对后的条文正文），报告「对标国标」段随之多一节「依据原文」（同条款去重）。三者（standard/table/clause）缺一即整条 evidence 为 null；无判据表时也为 null。两壳 `metrics.js` 同口径，跨语言断言扩到证据列（6 行 × 7 列全同）。
 - 2026-10-18（队列 E 阶段1）：壳侧新增 `dialux.real.*` 五动作（`app_real.py` 经 `register()` 登记，self-check 动作 14 → 19）：子进程走 dc `scripts/real_action.py`（JSONL step/receipt 契约），非 Windows 与缺仓两道人话守卫，进度走 `set_step_sink` 侧信道（参数与回执 shape 不变）；本静态清单仍只列平台自登记的 10 个，外部注册详见上节。
 - 2026-10-30（P0，AWS 工具判据体检）：① `_read_json` / `_coerce` 报错带全动作＋参数＋填法，`FileNotFoundError` / 其余 `OSError` 转 `CommandError`，不再升级成 MCP `-32603`；② `Param` 新增 `enum` 字段，MCP schema 带出 `default` 与 `enum`（只进 schema，`spec()` 键集不变，对外形状零改动）；`plan.select_luminaire` / `report.assemble*` 三个已声明的默认值首次真发得出去；③ `json` 类型由 `object` 收成 `object/array/string`（全仓 12 个 `json` 参数逐个机检一致）。分支 `fix/toolshed-param-and-schema`，审计全文见 `optiflow-app/注册表判据体检_AWS工具判据_v0.1.md`。
+- 2026-11-24（五阶段阶段 A 第一段）：新增 `workflow.*` 六个动作与 `RunManifest` 落盘（`runs/<run_id>/manifest.json`）；解析进入后台工作流，支持解析中取消、确认门、产物哈希白名单；新增 `tests/test_run_manifest.py` / `test_workflow.py` / `test_api_workflow.py`。
 - 2026-10-30（未改，记账）：`plan.select_luminaire` 10 个参数已过 AWS 的「八个」门槛（手写层 `optiflow_plan_lighting` 13 个），留待拆分；`report.assemble_from_pdf` 的 `criteria` / `criteria_path` 同义二选一列 P1。**另三件已知欠债**：
   - **enum 只通了管道，零动作声明**（实测 `Param.enum` 用得上的参数 = 0）：`pipeline` 仍是自由字符串，`get_pipeline` 那边已经写好了「可用: [...]」的报错却没接上 schema。接上是 P1 的一行活。
   - **HTTP 侧 `path` 参数缺文件回 500 而非 400**（见约定 4）；MCP 侧不受影响。

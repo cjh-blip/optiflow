@@ -96,6 +96,11 @@ def _service() -> Any:
     return _SERVICE
 
 
+def _workflow() -> Any:
+    """工作流门面。与 `_service()` 共用同一个业务根，不另起单例。"""
+    return _service().workflow
+
+
 # ----------------------------------------------------------------- 适配函数
 def _read_json(path: str) -> Any:
     """读一份 JSON。读不到时把「哪个文件、为什么」说清楚。
@@ -339,6 +344,42 @@ def _cmd_service_import_dxf(*, path: str, config: Optional[str] = None,
     return _service().import_dxf(name or Path(path).name, content, cfg)
 
 
+# ----------------------------------------------------------------- 工作流动作
+def _cmd_workflow_start_parse(*, project_id: str, dxf: str,
+                              config: Any = None) -> Dict[str, Any]:
+    cfg = _read_json(config) if isinstance(config, str) else config
+    run_id = _workflow().start_parse(project_id, dxf, config=cfg)
+    return {"run_id": run_id, "status": "queued"}
+
+
+def _cmd_workflow_status(*, run_id: str) -> Dict[str, Any]:
+    return _workflow().status(run_id)
+
+
+def _cmd_workflow_confirm(*, run_id: str, confirmations: Any = None) -> Dict[str, Any]:
+    payload = (_read_json(confirmations) if isinstance(confirmations, str)
+               else (confirmations or {}))
+    return _workflow().confirm(run_id, payload)
+
+
+def _cmd_workflow_cancel(*, run_id: str,
+                         reason: str = "用户请求取消") -> Dict[str, Any]:
+    return _workflow().cancel(run_id, reason)
+
+
+def _cmd_workflow_list(*, project_id: Optional[str] = None) -> Dict[str, Any]:
+    return {"runs": _workflow().list_runs(project_id or None)}
+
+
+def _cmd_workflow_artifact(*, run_id: str, key: str) -> Dict[str, Any]:
+    wf = _workflow()
+    path = wf.artifact_path(run_id, key)
+    ref = wf.get(run_id).artifact(key)
+    return {"run_id": run_id, "key": key, "path": str(path),
+            "bytes": ref.bytes if ref else None,
+            "sha256": ref.sha256 if ref else None}
+
+
 # --------------------------------------------------------------------- 注册表
 #: 只收「纯函数、无外部依赖副作用」的动作。service 实例类与真机链动作在
 #: `docs/action-contract.md` 的「待收编」一节列着 —— 收编它们要先定「谁持有 service」。
@@ -499,6 +540,67 @@ _COMMANDS: Tuple[Command, ...] = (
             Param("path", "path", help="DXF 绝对路径"),
             Param("config", "path", required=False, help="解析配置 JSON（可选）"),
             Param("name", "str", required=False, help="文件名（缺省取路径末段）"),
+        ),
+    ),
+    Command(
+        id="workflow.start_parse",
+        handler=_cmd_workflow_start_parse,
+        group="workflow",
+        description="提交一次 DXF 解析：立刻返回 run_id，解析在后台跑，可取消",
+        returns="{run_id, status}",
+        params=(
+            Param("project_id", "str", help="项目 id"),
+            Param("dxf", "path", help="DXF 绝对路径"),
+            Param("config", "json", required=False, help="解析配置：对象或路径"),
+        ),
+    ),
+    Command(
+        id="workflow.status",
+        handler=_cmd_workflow_status,
+        group="workflow",
+        description="运行清单：阶段、状态、产物、确认快照、回执与事件",
+        returns="RunManifest 的 JSON 形状",
+        params=(Param("run_id", "str", help="运行 id"),),
+    ),
+    Command(
+        id="workflow.confirm",
+        handler=_cmd_workflow_confirm,
+        group="workflow",
+        description="保存用户确认快照并进入 confirmed；改确认须开新运行",
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("confirmations", "json", required=False, help="确认快照：对象或路径"),
+        ),
+    ),
+    Command(
+        id="workflow.cancel",
+        handler=_cmd_workflow_cancel,
+        group="workflow",
+        description="请求取消；解析阶段在导入前后停下，确认门立即取消",
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("reason", "str", required=False, default="用户请求取消"),
+        ),
+    ),
+    Command(
+        id="workflow.list",
+        handler=_cmd_workflow_list,
+        group="workflow",
+        description="列出运行（可按项目过滤），按最近更新排序",
+        returns="{runs[]}",
+        params=(Param("project_id", "str", required=False, help="项目 id（可选）"),),
+    ),
+    Command(
+        id="workflow.artifact",
+        handler=_cmd_workflow_artifact,
+        group="workflow",
+        description="按 run_id + key 取产物路径与哈希（只放行清单登记过的产物）",
+        returns="{run_id, key, path, bytes, sha256}",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("key", "str", help="产物 key（如 ir）"),
         ),
     ),
 )

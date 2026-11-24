@@ -383,3 +383,14 @@ def test_registered_command_visible_in_cli_list():
     out = _cli("list")
     assert out.returncode == 0
     assert "plan.summary" in [c["id"] for c in json.loads(out.stdout)]
+
+
+def test_workflow_commands_are_registered():
+    """工作流动作与平台动作共用同一张表，参数形状钉在契约里。"""
+    specs = {c["id"]: c for c in list_commands()}
+    for cid in ("workflow.start_parse", "workflow.status", "workflow.confirm",
+                "workflow.cancel", "workflow.list", "workflow.artifact"):
+        assert cid in specs, f"动作 {cid} 没登记"
+        assert specs[cid]["group"] == "workflow"
+    assert [p["name"] for p in specs["workflow.start_parse"]["params"]] == [
+        "project_id", "dxf", "config"]

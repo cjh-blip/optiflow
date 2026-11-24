@@ -194,6 +194,8 @@ class PlatformService:
         #: 启动时被认成中断的 job_id。不是清理，是认账。
         self.interrupted_jobs: List[str] = (
             self.job_store.reap_interrupted() if self.job_store is not None else [])
+        #: 工作流门面。惰性建：纯计算调用不需要它，也不该因为没业务根就报错。
+        self._workflow = None
 
     # -------------------------------------------------- 静态能力
     def capabilities(self) -> List[Dict[str, Any]]:
@@ -604,6 +606,15 @@ class PlatformService:
             return self._jobs[job_id]
         except KeyError:
             raise KeyError(f"未知任务 {job_id}") from None
+
+    @property
+    def workflow(self):
+        """工作流门面。需要业务根；没有业务根时在这里明确报错。"""
+        if self._workflow is None:
+            from .workflow import WorkflowService
+
+            self._workflow = WorkflowService(self)
+        return self._workflow
 
 
 def build_default_registry(output_root: Optional[Path | str] = None) -> AdapterRegistry:
