@@ -14,6 +14,7 @@ from optiflow.report_package import (
     SCHEMA_VERSION,
     UNCOVERED_ITEMS,
     build_report_package,
+    load_report_package,
 )
 
 ROOM = [(0, 0), (8, 0), (8, 6), (0, 6)]
@@ -242,3 +243,26 @@ def test_totals_standard_pass_counts_u0_failures():
         pytest.skip("U0 达标，测不出计数差")
     assert pkg["totals"]["rooms_standard_pass"] == 0
     assert pkg["totals"]["rooms_compulsory_ok"] == 1
+
+
+def test_v1_package_loads_as_estimated_with_warning():
+    v1 = {
+        "schema_version": 1,
+        "generated_at": "2026-10-29T00:00:00+00:00",
+        "rooms": [{"space_id": "r1", "actual_lux": 406.7}],
+        "warnings": [],
+    }
+    out = load_report_package(v1)
+    assert out["schema_version"] == SCHEMA_VERSION
+    room = out["rooms"][0]
+    assert room["estimated_lux"] == 406.7
+    assert room["value_source"] == "estimated"
+    assert "actual_lux" not in room
+    assert any("v1" in w and "estimated" in w for w in out["warnings"])
+    # 原对象不被改写
+    assert v1["rooms"][0]["actual_lux"] == 406.7
+
+
+def test_unknown_report_package_version_is_refused():
+    with pytest.raises(ValueError, match="不支持的 report_package 版本"):
+        load_report_package({"schema_version": 99, "rooms": []})

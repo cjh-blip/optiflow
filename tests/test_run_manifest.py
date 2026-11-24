@@ -318,3 +318,17 @@ def test_stale_criteria_does_not_invalidate_selection(tmp_path) -> None:
     # 判据变了不等于物理实测失效
     assert manifest.artifact("dialux_report").stale is False
     assert manifest.stage is WorkflowStage.REAL_RESULTS
+
+def test_other_artifact_does_not_unlock_delivery(tmp_path) -> None:
+    """other 是白名单外：它在场也不能让 delivered 通过。"""
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    other = tmp_path / "notes.txt"
+    other.write_text("不是实算报表", encoding="utf-8")
+    manifest.add_artifact("notes", other, source="other")
+
+    with pytest.raises(ValueError, match="dialux_report"):
+        manifest.advance(WorkflowStage.DELIVERED)
+    assert not manifest.has_source("dialux_report")

@@ -268,3 +268,31 @@ def test_space_target_falls_back_to_standard_value():
     cor = {r.space_id: r for r in plan_layout(task).rooms}["cor"]
     assert cor.target_lux == pytest.approx(50.0)
     assert "判据表" in cor.target_basis and "5.5.1" in cor.target_basis
+
+# ---------------------------------------------------------------- 流水线上限校验
+
+def test_plan_metrics_expose_lpd_for_pipeline_check():
+    plan = plan_layout(_task(300.0, room_type="meeting_room"))
+    assert plan.metric("power_density") is not None
+    assert plan.metric("lpd_current_limit") == pytest.approx(8.0)
+    assert plan.metric("power_density") <= plan.metric("lpd_current_limit")
+
+
+def test_lpd_check_is_upper_bound_not_lower_bound():
+    from optiflow.job import ResultSet
+    from optiflow.orchestrator import PipelineContext, StepRun, power_density_within_limit
+
+    task = _task(300.0, room_type="meeting_room")
+
+    def run(value: float, limit: float) -> StepRun:
+        return StepRun(
+            name="plan", adapter="lumen", job_id="j",
+            result=ResultSet(job_id="j", metrics=[
+                Metric(name="power_density", value=value),
+                Metric(name="lpd_current_limit", value=limit),
+            ]))
+
+    ctx = PipelineContext(task=task)
+    check = power_density_within_limit()
+    assert check(ctx, run(7.9, 8.0))[0].passed
+    assert not check(ctx, run(8.1, 8.0))[0].passed

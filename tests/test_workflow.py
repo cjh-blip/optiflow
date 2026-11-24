@@ -213,3 +213,37 @@ def test_restart_marks_in_flight_run_interrupted(tmp_path) -> None:
     snap = wf.status("run-stale")
     assert snap["status"] == "interrupted"
     assert "中断" in (snap["error"] or "")
+
+# ---------------------------------------------------------------- 流水线挂接
+
+def test_attach_job_then_sync_done_advances_inputs_ready(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {"target_lux": 300.0})
+
+    snap = service.workflow.attach_job(run_id, "job-test")
+    assert snap["details"]["job_id"] == "job-test"
+
+    snap = service.workflow.sync_job(run_id, {
+        "job_id": "job-test", "status": "done", "stage": "done",
+        "percent": 100.0, "message": "流水线完成",
+    })
+    assert snap["status"] == "running"
+    assert snap["stage"] == "inputs_ready"
+    assert any(r["action"] == "pipeline" and r["ok"] for r in snap["receipts"])
+
+
+def test_sync_failed_marks_run_failed_with_reason(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {})
+    service.workflow.attach_job(run_id, "job-test")
+
+    snap = service.workflow.sync_job(run_id, {
+        "job_id": "job-test", "status": "failed", "stage": "plan",
+        "percent": 40.0, "message": "布灯规划失败", "error": "QuantityMismatch: 4 != 12",
+    })
+    assert snap["status"] == "failed"
+    assert "QuantityMismatch" in (snap["error"] or "")

@@ -255,9 +255,52 @@ class WorkflowService:
 
         return self._mutate(run_id, apply).to_dict()
 
+    def attach_job(self, run_id: str, job_id: str) -> Dict[str, Any]:
+        """把壳侧流水线 job 挂到这次运行上。解析完成后才调用。"""
+        def apply(manifest: RunManifest) -> None:
+            if manifest.terminal:
+                return
+            manifest.details["job_id"] = str(job_id)
+            manifest.record_receipt("submit", True, detail=str(job_id))
+
+        return self._mutate(run_id, apply).to_dict()
+
+    def sync_job(self, run_id: str, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """把 job 的进度/终态同步回清单。
+
+        done 只推进到 inputs_ready：plan + STF 是「生成实算输入」，还没有 DIALux 实算，
+        不能因此把 stage 推到 real_results 或 delivered。
+        """
+        status = str(snapshot.get("status") or "")
+        brief = {k: snapshot.get(k) for k in
+                 ("job_id", "status", "stage", "percent", "message", "error")}
+
+        def apply(manifest: RunManifest) -> None:
+            manifest.details["job"] = brief
+            if manifest.terminal:
+                return
+            if status == "done":
+                if manifest.stage in (WorkflowStage.CONFIRMED, WorkflowStage.SELECTED):
+                    manifest.advance(WorkflowStage.INPUTS_READY, "流水线完成，实算输入已生成")
+                manifest.record_receipt(
+                    "pipeline", True,
+                    detail=f"{snapshot.get('message') or '完成'}")
+            elif status == "failed":
+                manifest.fail(str(snapshot.get("error") or snapshot.get("message") or "流水线失败"))
+            elif status == "cancelled":
+                manifest.cancel(str(snapshot.get("message") or "流水线取消"))
+
+        return self._mutate(run_id, apply).to_dict()
+
     def mark_stale(self, run_id: str, reason: str) -> Dict[str, Any]:
         def apply(manifest: RunManifest) -> None:
             manifest.mark_stale(reason)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    def fail(self, run_id: str, error: str) -> Dict[str, Any]:
+        def apply(manifest: RunManifest) -> None:
+            manifest.fail(error)
 
         return self._mutate(run_id, apply).to_dict()
 
