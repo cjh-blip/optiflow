@@ -109,6 +109,11 @@ def test_http_workflow_parse_confirm_and_artifact(live) -> None:
     assert selected["stage"] == "selected"
     assert selected["selection_fingerprint"]
 
+    status, stale = _post(f"{base}/workflows/{run_id}/mark-stale",
+                          {"reason": "criteria_changed"})
+    assert status == 200, stale
+    assert stale["stale_reasons"] == ["criteria_changed"]
+
     # 产物下载：只认清单里的 key
     status, raw = _get(f"{base}/workflows/{run_id}/artifacts/ir")
     assert status == 200
