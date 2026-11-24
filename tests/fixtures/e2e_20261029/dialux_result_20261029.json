@@ -1,0 +1,9 @@
+{
+  "source": "room_12lamps_20261029.evo",
+  "source_path": "D:\\tmp\\e2e_B\\room_12lamps_20261029.evo",
+  "selected_count": 4,
+  "actual_count": 12,
+  "illuminance_avg": 1129.0,
+  "power_density": 22.5,
+  "note": "2026-10-29 真机反例：选灯 4 件，DIALux 自动排布实际落 12 件；数量不一致，报告里的照度/LPD 不属于这次选型。"
+}

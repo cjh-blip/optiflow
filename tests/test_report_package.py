@@ -55,7 +55,8 @@ def test_top_level_fields_are_stable():
 def test_room_shape_has_every_contracted_field():
     room = _pkg()["rooms"][0]
     for key in ("space_id", "room_type", "standard_key", "standard_basis", "area_m2",
-                "target_lux", "target_basis", "actual_lux", "illuminance_ok",
+                "target_lux", "target_basis", "estimated_lux", "value_source",
+                "illuminance_ok",
                 "u0", "u0_required", "u0_basis", "u0_ok", "lpd",
                 "fixture_count", "nominal_count", "supplement",
                 "metric_status", "warnings"):
@@ -145,7 +146,9 @@ def test_untyped_room_has_null_limits_and_not_specified_status():
     assert room["lpd"]["compliant"] is None
     assert room["metric_status"]["illuminance_avg"] == "not_specified"
     assert room["metric_status"]["ugr"] == "not_computed"
-    assert room["actual_lux"] is not None, "实测值还是要给"
+    assert room["estimated_lux"] is not None, "预估值还是要给"
+    assert room["value_source"] == "estimated"
+    assert "actual_lux" not in room, "actual_lux 已收口为 estimated_lux"
     assert _pkg(room_type=None)["standards_cited"] == [], \
         "没类型就不该有判据出处条目"
 

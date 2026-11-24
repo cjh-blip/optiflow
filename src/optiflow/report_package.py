@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional
 from .algo.engine import LayoutPlan, RoomPlan
 from .ir import TaskSpec
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 #: 未覆盖项清单。每项都要有：做什么、现在什么状态、缺什么。
 #: **删条目要写理由**——留白等于骗评审。
@@ -201,7 +201,10 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
             "area_m2": round(room.area, 2),
             "target_lux": room.target_lux,
             "target_basis": room.target_basis,
-            "actual_lux": round(room.predicted_avg_lumen, 1),
+            # 这是算法预估值，不是 DIALux 实算。实算只认 manifest 里的
+            # dialux_report 产物；字段名不许再叫 actual_lux。
+            "estimated_lux": round(room.predicted_avg_lumen, 1),
+            "value_source": "estimated",
             "illuminance_ok": room.predicted_avg_lumen >= room.target_lux - 1e-6,
             "u0": round(room.uniformity.u0, 3),
             "u0_required": room.u0_required,

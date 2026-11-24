@@ -28,7 +28,9 @@ from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
 from .run_manifest import (
     ManifestError,
     ManifestStore,
+    QuantityMismatch,
     RunManifest,
+    SelectionSnapshot,
     WorkflowStage,
     fingerprint_of,
 )
@@ -194,6 +196,68 @@ class WorkflowService:
             manifest.record_receipt(
                 "confirm", True,
                 detail=f"确认了 {len(payload)} 项" if payload else "确认（无附加项）")
+
+        return self._mutate(run_id, apply).to_dict()
+
+    # ------------------------------------------------------------ 选灯
+    def select(self, run_id: str, selection: SelectionSnapshot | Dict[str, Any],
+               *, basis: str = "") -> Dict[str, Any]:
+        """记录选灯快照。IES 路径必须存在，sha256 必须与文件一致。
+
+        这一步之后，STF/落灯/报告都引这份快照，不再回灯库查。
+        """
+        snap = (selection if isinstance(selection, SelectionSnapshot)
+                else SelectionSnapshot.model_validate(selection))
+        if not snap.items:
+            raise ValueError("选灯快照不能为空：至少一款灯")
+        for item in snap.items:
+            if not item.ies_path:
+                continue
+            path = Path(item.ies_path)
+            if not path.is_file():
+                raise ValueError(f"IES 文件不存在：{path}")
+            from .fsutil import sha256_file
+
+            digest = sha256_file(path)
+            if item.ies_sha256 and item.ies_sha256 != digest:
+                raise ValueError(
+                    f"IES 文件哈希与快照不一致：{path}；"
+                    f"快照 {item.ies_sha256[:12]}… 实际 {digest[:12]}…")
+            item.ies_sha256 = digest
+
+        def apply(manifest: RunManifest) -> None:
+            manifest.select(snap, basis=basis)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    # ------------------------------------------------------------ 实算与 stale
+    def record_real_results(self, run_id: str, *, actual_count: int,
+                            metrics: Optional[Dict[str, Any]] = None,
+                            report_path: Optional[str | Path] = None,
+                            note: str = "") -> Dict[str, Any]:
+        """记录 DIALux 实算结果。数量不一致时清单要落 failed，异常照抛。"""
+        with self._lock:
+            manifest = self.store.load(run_id)
+            try:
+                manifest.record_real_results(
+                    actual_count=actual_count, metrics=metrics,
+                    report_path=report_path, note=note)
+            except QuantityMismatch:
+                # 失败也是结果：先把 failed 状态落盘，再把异常交给调用方。
+                self.store.save(manifest)
+                raise
+            self.store.save(manifest)
+            return manifest.to_dict()
+
+    def deliver(self, run_id: str, note: str = "") -> Dict[str, Any]:
+        def apply(manifest: RunManifest) -> None:
+            manifest.deliver(note)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    def mark_stale(self, run_id: str, reason: str) -> Dict[str, Any]:
+        def apply(manifest: RunManifest) -> None:
+            manifest.mark_stale(reason)
 
         return self._mutate(run_id, apply).to_dict()
 

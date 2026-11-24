@@ -367,6 +367,16 @@ def _cmd_workflow_cancel(*, run_id: str,
     return _workflow().cancel(run_id, reason)
 
 
+def _cmd_workflow_select(*, run_id: str, selection: Any,
+                         basis: str = "") -> Dict[str, Any]:
+    payload = _read_json(selection) if isinstance(selection, str) else selection
+    return _workflow().select(run_id, payload, basis=basis)
+
+
+def _cmd_workflow_mark_stale(*, run_id: str, reason: str) -> Dict[str, Any]:
+    return _workflow().mark_stale(run_id, reason)
+
+
 def _cmd_workflow_list(*, project_id: Optional[str] = None) -> Dict[str, Any]:
     return {"runs": _workflow().list_runs(project_id or None)}
 
@@ -582,6 +592,31 @@ _COMMANDS: Tuple[Command, ...] = (
         params=(
             Param("run_id", "str", help="运行 id"),
             Param("reason", "str", required=False, default="用户请求取消"),
+        ),
+    ),
+    Command(
+        id="workflow.select",
+        handler=_cmd_workflow_select,
+        group="workflow",
+        description="记录选灯快照（数量/型号/功率/CCT/Ra/IES 路径与哈希）；后续阶段只认这一组",
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("selection", "json", help="选灯快照：对象或路径"),
+            Param("basis", "str", required=False, help="选型依据（可选）"),
+        ),
+    ),
+    Command(
+        id="workflow.mark_stale",
+        handler=_cmd_workflow_mark_stale,
+        group="workflow",
+        description="按触发面标 stale：input_changed / confirmation_changed / criteria_changed / luminaire_changed",
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("reason", "str", enum=("input_changed", "confirmation_changed",
+                                          "criteria_changed", "luminaire_changed"),
+                  help="变更类型"),
         ),
     ),
     Command(

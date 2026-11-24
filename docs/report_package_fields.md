@@ -2,6 +2,8 @@
 
 > 这份包的字段名会被**界面**和**文档**两条线同时消费，所以先定字段再填值。
 > 改字段就是改契约：加字段可以，改名字要同时通知两条线。
+> **v2（2026-11-24）**：`actual_lux` 收口为 `estimated_lux` ＋ `value_source=estimated`；
+> 预测值不再使用容易被误读成实测的名字。实算只认 manifest 的 `dialux_report` 产物。
 > 生成器：`src/optiflow/report_package.py::build_report_package`
 > 落盘脚本：`scripts/report_package.py`
 
@@ -9,7 +11,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `schema_version` | int | 当前 1。不兼容变更才 +1 |
+| `schema_version` | int | 当前 2。不兼容变更才 +1 |
 | `generated_at` | str | ISO8601 UTC |
 | `rooms` | array | 房间清单，见下 |
 | `standards_cited` | array | 判据出处表，见下。**报告附录直接用** |
@@ -32,7 +34,8 @@
 | `area_m2` | float | 面积 |
 | `target_lux` | float | 本房间照度目标 |
 | `target_basis` | str | 目标从哪来：空间自带 / 任务显式 / 判据表标准值（带表号）/ 内置默认 |
-| `actual_lux` | float | 实测平均照度（流明法） |
+| `estimated_lux` | float | 算法预估平均照度（流明法）。**不是 DIALux 实算**；实测只认 manifest 的 `dialux_report` 产物 |
+| `value_source` | str | `estimated` / `dialux_report`；v1 包里固定是 `estimated` |
 | `illuminance_ok` | bool | 是否达目标 |
 | `u0` | float | 实测均匀度 |
 | `u0_required` | float | 本房间 U₀ 要求 |
