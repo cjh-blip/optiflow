@@ -1,0 +1,249 @@
+"""工作流服务：把「一次运行」从提交到交付串起来。
+
+为什么单独一层，不塞进 PlatformService：
+
+- PlatformService 负责「纯计算 + 任务快照」：给一个 TaskSpec，跑一条流水线。
+  它不应该知道人工确认、真机 executor、交付清单这些带副作用的阶段。
+- WorkflowService 负责「业务阶段」：解析 → 确认 → 选灯 → 生成实算输入 →
+  真机结果 → 交付。每个阶段都写进 RunManifest，失败、取消、中断都留下痕迹。
+
+阶段 A 先落「解析 + 确认」这一段：解析在后台线程里跑，所以解析期间也能取消；
+确认是显式动作，不允许把「没确认」当成「默认确认」。后面的阶段由 B/C/D 接上，
+接口形状不变。
+
+取消的诚实说明：解析阶段的取消发生在导入前后，停不下正在跑的那一次解析调用；
+真机阶段的取消要 executor 自己实现。界面拿到的是「已请求取消」与最终
+「已取消」两种状态，不假装瞬间中断。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+
+from .run_manifest import (
+    ManifestError,
+    ManifestStore,
+    RunManifest,
+    WorkflowStage,
+    fingerprint_of,
+)
+
+if TYPE_CHECKING:  # 只用于类型；运行时避免 service → workflow 的循环 import
+    from .service import PlatformService
+
+
+class WorkflowService:
+    """一次运行一个清单；阶段推进与证据登记都走这里。"""
+
+    def __init__(self, platform: "PlatformService", *,
+                 state_root: Optional[Path | str] = None) -> None:
+        self.platform = platform
+        root = state_root if state_root is not None else platform.state_root
+        if root is None:
+            raise ValueError(
+                "工作流需要业务根（state_root）：运行清单与产物必须有落点")
+        self.state_root = Path(root)
+        self.store = ManifestStore(self.state_root)
+        self._lock = threading.RLock()
+        self._cancel_events: Dict[str, threading.Event] = {}
+        #: 启动时被认成中断的运行。不是清理，是认账。
+        self.interrupted_runs: List[str] = self.store.reap_interrupted()
+
+    # ------------------------------------------------------------ 查询
+    def get(self, run_id: str) -> RunManifest:
+        try:
+            return self.store.load(run_id)
+        except ManifestError as exc:
+            if exc.code == "missing":
+                raise KeyError(f"未知运行 {run_id}") from None
+            raise ValueError(str(exc)) from None
+
+    def status(self, run_id: str) -> Dict[str, Any]:
+        return self.get(run_id).to_dict()
+
+    def list_runs(self, project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        return [m.to_dict() for m in self.store.list(project_id)]
+
+    # ------------------------------------------------------------ 创建
+    def create_run(self, project_id: str, input_payload: Dict[str, Any], *,
+                   confirmations: Optional[Dict[str, Any]] = None) -> RunManifest:
+        if not str(project_id or "").strip():
+            raise ValueError("project_id 不能为空")
+        manifest = RunManifest(
+            run_id=f"run-{uuid.uuid4().hex[:10]}",
+            project_id=str(project_id),
+            pid=os.getpid(),
+            input=dict(input_payload),
+            input_fingerprint=fingerprint_of(input_payload),
+            confirmations=dict(confirmations or {}),
+            confirmation_fingerprint=(
+                fingerprint_of(confirmations, namespace="confirmations")
+                if confirmations is not None else None),
+        )
+        with self._lock:
+            self.store.save(manifest)
+        return manifest
+
+    # ------------------------------------------------------------ 解析阶段
+    def start_parse(self, project_id: str, dxf_path: str | Path, *,
+                    config: Optional[Dict[str, Any]] = None) -> str:
+        """提交一次 DXF 解析。立刻返回 run_id，解析在后台线程里跑。
+
+        解析是工作流的第一段，不是「提交前的准备动作」：把它放进工作流，
+        取消才能落到解析阶段，界面也能看到「正在解析」而不是「一直排队」。
+        """
+        path = Path(dxf_path).expanduser()
+        if not path.is_file():
+            raise ValueError(f"DXF 不存在或不是文件：{path}")
+        path = path.resolve()
+        manifest = self.create_run(project_id, {
+            "kind": "dxf",
+            "path": str(path),
+            "filename": path.name,
+            "config": dict(config or {}),
+        })
+        event = threading.Event()
+        with self._lock:
+            self._cancel_events[manifest.run_id] = event
+        threading.Thread(
+            target=self._parse_run,
+            args=(manifest.run_id, path, dict(config or {}), event),
+            daemon=True,
+            name=f"optiflow-parse-{manifest.run_id}",
+        ).start()
+        return manifest.run_id
+
+    def _parse_run(self, run_id: str, path: Path,
+                   config: Dict[str, Any], event: threading.Event) -> None:
+        try:
+            self._mutate(run_id, lambda m: m.mark_running())
+            if event.is_set():
+                self._mutate(run_id, lambda m: m.cancel("解析开始前已请求取消"))
+                return
+            raw = path.read_bytes()
+            content = base64.b64encode(raw).decode("ascii")
+            result = self.platform.import_dxf(path.name, content, config or None)
+            if event.is_set():
+                self._mutate(run_id, lambda m: m.cancel("解析完成时收到取消"))
+                return
+
+            ir_path = self.store.write_artifact(
+                run_id, "ir",
+                json.dumps(result.get("ir") or {}, ensure_ascii=False,
+                           indent=2).encode("utf-8"))
+            details = {
+                "summary": result.get("summary") or {},
+                "checks": result.get("checks") or [],
+                "rooms": result.get("rooms") or [],
+                "config_source": result.get("config_source"),
+            }
+
+            def apply(manifest: RunManifest) -> None:
+                manifest.add_artifact("ir", ir_path, source="input", step="parse")
+                manifest.details["parse"] = details
+                manifest.advance(WorkflowStage.PARSED, "DXF 解析完成")
+                manifest.record_receipt(
+                    "parse", bool(result.get("ok")),
+                    detail=f"{details['summary'].get('rooms', 0)} 个房间",
+                    raw={"checks": details["checks"]})
+
+            self._mutate(run_id, apply)
+        except Exception as exc:  # noqa: BLE001 - 后台线程不能把异常吞进黑洞
+            message = f"{type(exc).__name__}: {exc}"
+            self._mutate(run_id, lambda m: m.fail(message))
+        finally:
+            with self._lock:
+                self._cancel_events.pop(run_id, None)
+
+    # ------------------------------------------------------------ 确认阶段
+    def confirm(self, run_id: str,
+                confirmations: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """保存用户确认快照，进入 confirmed。
+
+        只允许在 parsed 或更早的 confirmed 上调用：已经选灯/进真机之后再改确认，
+        下游产物就不再属于这次确认，必须开新运行，不能原地覆盖。
+        """
+        payload = dict(confirmations or {})
+
+        def apply(manifest: RunManifest) -> None:
+            if manifest.terminal:
+                raise ValueError(
+                    f"运行 {run_id} 已是终态 {manifest.status.value}，不能确认")
+            if manifest.stage is WorkflowStage.QUEUED:
+                raise ValueError(
+                    f"运行 {run_id} 还没解析完，不能确认（当前 {manifest.stage.value}）")
+            if manifest.stage is WorkflowStage.CONFIRMED:
+                if manifest.confirmations == payload:
+                    return
+                raise ValueError(
+                    f"运行 {run_id} 已确认过；要改确认请开新运行，"
+                    f"否则下游产物会与确认快照对不上")
+            if manifest.stage is not WorkflowStage.PARSED:
+                raise ValueError(
+                    f"运行 {run_id} 已进入 {manifest.stage.value}，"
+                    f"不能再改确认；请开新运行")
+            manifest.confirmations = payload
+            manifest.confirmation_fingerprint = fingerprint_of(
+                payload, namespace="confirmations")
+            manifest.advance(WorkflowStage.CONFIRMED, "用户确认解析结果")
+            manifest.record_receipt(
+                "confirm", True,
+                detail=f"确认了 {len(payload)} 项" if payload else "确认（无附加项）")
+
+        return self._mutate(run_id, apply).to_dict()
+
+    # ------------------------------------------------------------ 取消
+    def cancel(self, run_id: str, reason: str = "用户请求取消") -> Dict[str, Any]:
+        """请求取消。解析中会在导入前后停下；停在确认门时立即取消。"""
+        with self._lock:
+            event = self._cancel_events.get(run_id)
+            if event is not None:
+                event.set()
+
+        def apply(manifest: RunManifest) -> None:
+            if manifest.terminal:
+                return
+            manifest.cancel(reason)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    # ------------------------------------------------------------ 产物
+    def artifact_path(self, run_id: str, key: str) -> Path:
+        """只放行清单里登记过的产物；文件变了也不放行。
+
+        路径穿越在结构上不可能：调用方给的是 key，不是路径。
+        哈希不一致说明文件被换过或写坏了，宁可 409 也不把错的当对的发出去。
+        """
+        manifest = self.get(run_id)
+        ref = manifest.artifact(key)
+        if ref is None:
+            raise KeyError(
+                f"运行 {run_id} 没有名为 {key!r} 的产物；实际有：{manifest.artifact_keys}")
+        path = Path(ref.path)
+        if not path.is_file():
+            raise KeyError(f"产物 {key!r} 已登记但文件不在：{path}")
+        from .fsutil import sha256_file
+
+        if sha256_file(path) != ref.sha256:
+            raise ValueError(
+                f"产物 {key!r} 的哈希与清单不一致：文件被改动或写坏了，"
+                f"不能当作本次运行的结果发出去")
+        return path
+
+    # ------------------------------------------------------------ 内部
+    def _mutate(self, run_id: str,
+                fn: Callable[[RunManifest], Any]) -> RunManifest:
+        """读最新清单 → 改 → 原子写。所有状态变更都走这里，避免两处各写半份。"""
+        with self._lock:
+            manifest = self.store.load(run_id)
+            fn(manifest)
+            self.store.save(manifest)
+            return manifest
+
+
+__all__ = ["WorkflowService"]

@@ -26,7 +26,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .commands import call as call_command, list_commands
 from .service import PlatformService, build_default_service
@@ -109,6 +109,11 @@ class _Handler(BaseHTTPRequestHandler):
                                   "GET /commands", "GET /pipelines", "POST /jobs", "GET /jobs/{id}",
                                   "GET /jobs/{id}/result", "GET /jobs/{id}/artifacts/{key}",
                                   "POST /jobs/{id}/cancel", "POST /run",
+                                  "POST /workflows", "GET /workflows",
+                                  "GET /workflows/{run_id}",
+                                  "POST /workflows/{run_id}/confirm",
+                                  "POST /workflows/{run_id}/cancel",
+                                  "GET /workflows/{run_id}/artifacts/{key}",
                                   "POST /import-dxf", "POST /assemble-report"],
                 })
             elif path == "/health":
@@ -123,6 +128,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, {"pipelines": self.service.pipelines()})
             elif path.startswith("/jobs/"):
                 self._get_job(path)
+            elif path == "/workflows":
+                query = parse_qs(urlparse(self.path).query)
+                project_id = (query.get("project_id") or [None])[0]
+                self._send(200, {"runs": self.service.workflow.list_runs(project_id)})
+            elif path.startswith("/workflows/"):
+                self._get_workflow(path)
             else:
                 self._send(404, {"error": f"没有这个路径：{path}"})
         except KeyError as exc:
@@ -164,6 +175,16 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": f"没有这个路径：{path}"})
 
+    def _get_workflow(self, path: str) -> None:
+        parts = [p for p in path.split("/") if p]
+        if len(parts) == 2:
+            self._send(200, self.service.workflow.status(parts[1]))
+        elif len(parts) == 4 and parts[2] == "artifacts":
+            # 只放行 RunManifest 里登记过的产物，调用方给不了任意路径
+            self._send_file(self.service.workflow.artifact_path(parts[1], parts[3]))
+        else:
+            self._send(404, {"error": f"没有这个路径：{path}"})
+
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path.rstrip("/") or "/"
         try:
@@ -174,6 +195,24 @@ class _Handler(BaseHTTPRequestHandler):
                 job_id = self.service.submit(
                     str(body.get("pipeline", "")), body.get("task") or {})
                 self._send(202, {"job_id": job_id, "status": "queued"})
+            elif path == "/workflows":
+                body = self._read_json()
+                run_id = self.service.workflow.start_parse(
+                    str(body.get("project_id") or "default"),
+                    str(body.get("dxf") or ""),
+                    config=body.get("config") or None)
+                self._send(202, {"run_id": run_id, "status": "queued"})
+            elif path.startswith("/workflows/") and path.endswith("/confirm"):
+                run_id = [p for p in path.split("/") if p][1]
+                body = self._read_json()
+                self._send(200, self.service.workflow.confirm(
+                    run_id, body.get("confirmations") or {}))
+            elif path.startswith("/workflows/") and path.endswith("/cancel"):
+                run_id = [p for p in path.split("/") if p][1]
+                has_body = int(self.headers.get("Content-Length") or 0) > 0
+                body = self._read_json() if has_body else {}
+                self._send(200, self.service.workflow.cancel(
+                    run_id, str(body.get("reason") or "用户请求取消")))
             elif path == "/run":
                 body = self._read_json()
                 self._send(200, self.service.run_sync(

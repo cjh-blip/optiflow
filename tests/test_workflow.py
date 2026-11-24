@@ -1,0 +1,172 @@
+"""工作流第一段：解析 → 确认，取消在解析阶段也要生效。
+
+钉住五件：
+1. 解析真的产出 IR 产物，清单里有 bytes + sha256；
+2. 确认是显式动作，改确认必须开新运行；
+3. 解析中能取消，停在确认门也能取消；
+4. 产物被换过就不发出去（哈希对不上宁可报错）；
+5. 重启后上次在途运行变 interrupted，不装还能轮询。
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from optiflow.run_manifest import ManifestStore, RunManifest, WorkflowStage
+from optiflow.service import PlatformService, build_default_registry
+from optiflow.workflow import WorkflowService
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TERMINAL = ("done", "failed", "cancelled", "interrupted")
+
+
+def _service(tmp_path: Path) -> PlatformService:
+    return PlatformService(build_default_registry(tmp_path), state_root=tmp_path)
+
+
+def _wait(service: PlatformService, run_id: str, *,
+          until, timeout: float = 30.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last: dict | None = None
+    while time.monotonic() < deadline:
+        last = service.workflow.status(run_id)
+        if until(last):
+            return last
+        if last["status"] in TERMINAL:
+            return last
+        time.sleep(0.01)
+    raise AssertionError(f"运行 {run_id} 在 {timeout}s 内没到预期状态，最后：{last}")
+
+
+def _parse(service: PlatformService, project_id: str = "p1") -> str:
+    cfg = json.loads((FIXTURES / "sample_parse_config.json").read_text(encoding="utf-8"))
+    return service.workflow.start_parse(
+        project_id, FIXTURES / "sample_room.dxf", config=cfg)
+
+
+# ---------------------------------------------------------------- 解析
+
+def test_parse_reaches_parsed_with_ir_artifact(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    snap = _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    assert snap["status"] == "running", snap
+    assert snap["stage"] == "parsed"
+    assert snap["details"]["parse"]["summary"]["rooms"] == 1
+    assert snap["artifacts"], "解析完没有登记 IR 产物"
+    ref = snap["artifacts"][0]
+    assert ref["key"] == "ir"
+    assert ref["bytes"] > 0
+    assert len(ref["sha256"]) == 64
+
+    path = service.workflow.artifact_path(run_id, "ir")
+    assert path.is_file()
+    ir = json.loads(path.read_text(encoding="utf-8"))
+    assert ir["storeys"][0]["spaces"]
+
+
+def test_unknown_run_is_keyerror(tmp_path) -> None:
+    service = _service(tmp_path)
+    with pytest.raises(KeyError):
+        service.workflow.status("run-nope")
+
+
+def test_no_state_root_raises(tmp_path) -> None:
+    service = PlatformService(build_default_registry(tmp_path))
+    with pytest.raises(ValueError, match="业务根"):
+        _ = service.workflow
+
+
+# ---------------------------------------------------------------- 确认
+
+def test_confirm_advances_and_rejects_changed_confirmation(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    snap = service.workflow.confirm(run_id, {"rooms": {"r1": True}, "units": "mm"})
+    assert snap["stage"] == "confirmed"
+    assert snap["confirmation_fingerprint"]
+
+    # 同一份确认是幂等的
+    again = service.workflow.confirm(run_id, {"rooms": {"r1": True}, "units": "mm"})
+    assert again["stage"] == "confirmed"
+
+    # 换确认内容必须开新运行，不能原地改
+    with pytest.raises(ValueError, match="开新运行"):
+        service.workflow.confirm(run_id, {"rooms": {"r1": False}})
+
+
+def test_confirm_before_parse_is_refused(tmp_path) -> None:
+    service = _service(tmp_path)
+    # 直接建一个 queued 运行，不走解析
+    manifest = service.workflow.create_run("p1", {"kind": "dxf", "path": "x"})
+    with pytest.raises(ValueError, match="还没解析"):
+        service.workflow.confirm(manifest.run_id, {"rooms": {}})
+
+
+# ---------------------------------------------------------------- 取消
+
+def test_cancel_while_parsing(tmp_path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    original = service.import_dxf
+
+    def slow_import(filename, content_base64, config=None):
+        time.sleep(0.4)
+        return original(filename, content_base64, config)
+
+    monkeypatch.setattr(service, "import_dxf", slow_import)
+    run_id = _parse(service)
+    service.workflow.cancel(run_id)
+
+    snap = _wait(service, run_id, until=lambda s: s["status"] in TERMINAL)
+    assert snap["status"] == "cancelled"
+    assert snap["cancel_requested"] is True
+
+
+def test_cancel_at_confirmation_gate(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    snap = service.workflow.cancel(run_id)
+    assert snap["status"] == "cancelled"
+    # 停在确认门时取消是立即的，不需要等后台线程
+    assert service.workflow.status(run_id)["status"] == "cancelled"
+
+
+# ---------------------------------------------------------------- 产物完整性
+
+def test_tampered_artifact_is_refused(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    path = service.workflow.artifact_path(run_id, "ir")
+    path.write_text('{"tampered": true}', encoding="utf-8")
+    with pytest.raises(ValueError, match="哈希"):
+        service.workflow.artifact_path(run_id, "ir")
+
+
+# ---------------------------------------------------------------- 重启认账
+
+def test_restart_marks_in_flight_run_interrupted(tmp_path) -> None:
+    store = ManifestStore(tmp_path)
+    stale = RunManifest(
+        run_id="run-stale", project_id="p1", pid=999_999,
+        input={"kind": "dxf"}, input_fingerprint="x",
+    )
+    stale.mark_running()
+    stale.advance(WorkflowStage.PARSED)
+    store.save(stale)
+
+    service = _service(tmp_path)
+    wf = WorkflowService(service)
+    assert "run-stale" in wf.interrupted_runs
+    snap = wf.status("run-stale")
+    assert snap["status"] == "interrupted"
+    assert "中断" in (snap["error"] or "")
