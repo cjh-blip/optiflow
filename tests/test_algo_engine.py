@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from optiflow.algo.engine import ALGO_LIMITS, DEFAULT_U0_REQUIRED, plan_layout
+from optiflow.geometry import point_in_polygon
 from optiflow.ir import Fixture, Geometry, Metric, Point, Space, TaskSpec
 
 FLUX = 3000.0
@@ -183,5 +184,52 @@ def test_plan_is_fast_enough_to_be_useful():
     elapsed = time.monotonic() - start
     assert plan.metric("fixture_count") > 0
     assert elapsed < 5.0, f"布灯方案耗时 {elapsed:.2f}s，太慢"
+
+
+def test_concave_room_tops_up_fixtures_dropped_by_outline():
+    """非矩形房间：轮廓外被剔除的灯必须补回，否则照度恒低于目标。
+
+    回归 2026-11-03《照度差异归因_20261103》定位的产品级缺陷：外接矩形网格在
+    L 形（凹角）房间会把部分格点排到轮廓外，_evaluate_count 剔除后照度按
+    【实布盏数】算，默认参数首跑必失败（实测恒为目标值的 0.81~0.86 倍）。
+    本文件其余用例全用规整矩形，覆盖不到这条路径，故单独补一条。
+
+    补灯实现以 P0 线的 1c7c2cc（按比例补足，结果落在 RoomPlan.supplement）为准；
+    2026-11-24 的 c3c1a85（逐档加密网格）与之重复，按集成分支口径只保留本
+    回归用例，不再引入第二套补灯实现。
+    """
+    outline = [Point(x=0, y=0), Point(x=12, y=0), Point(x=12, y=6),
+               Point(x=6, y=6), Point(x=6, y=12), Point(x=0, y=12)]
+    space = Space(
+        id="L-room", name="L形房间",
+        geometry=Geometry(kind="room", outline=outline, height=3.0),
+        work_plane=0.75,
+        reflectance={"ceiling": 0.7, "wall": 0.5, "floor": 0.2},
+    )
+    plan = plan_layout(_task(spaces=[space], target=500.0))
+    room = plan.rooms[0]
+
+    # 样本必须真的触发轮廓剔除并走补足，否则这条测试是假绿。
+    supplement = room.supplement
+    assert supplement is not None, "L 形样本未触发「轮廓剔除后补足」路径"
+    assert supplement["actual_before"] < supplement["nominal_count"], (
+        f"本应被轮廓筛掉若干盏，实际 实布{supplement['actual_before']} ≥ "
+        f"名义{supplement['nominal_count']}"
+    )
+    assert supplement["nominal_after"] > supplement["nominal_count"], (
+        "补足没有加灯——名义盏数应被抬高后重排"
+    )
+    assert any("筛掉" in w for w in plan.warnings), "缺给出剔除的说明"
+
+    assert plan.meets_illuminance, (
+        f"补足后照度仍不达标：{plan.metric('illuminance_avg')} lx < 500 lx"
+    )
+    assert plan.metric("illuminance_avg") >= 500.0
+    # 所有实布灯仍必须在房间轮廓内（补足不能把灯装到墙外）。
+    for f in plan.fixtures:
+        assert point_in_polygon(f.position.x, f.position.y,
+                                [(p.x, p.y) for p in outline]), (
+            f"灯具 {f.id} 落在 L 形轮廓外"
+        )
 
 
