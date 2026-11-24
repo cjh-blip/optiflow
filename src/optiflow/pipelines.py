@@ -22,6 +22,7 @@ from .orchestrator import (
     artifact_exists,
     cross_step_metric_matches,
     metric_targets_met,
+    power_density_within_limit,
 )
 
 LIGHTING_GOAL = "给房间出照明布灯方案，并落成 DIALux 可导入的 STF"
@@ -50,6 +51,7 @@ def lighting_plan_pipeline(goal: str = LIGHTING_GOAL) -> Pipeline:
                 build=lambda ctx: ctx.task,
                 checks=(
                     metric_targets_met(),
+                    power_density_within_limit(),
                     artifact_exists("plan", min_bytes=2),
                 ),
             ),

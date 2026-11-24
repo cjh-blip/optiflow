@@ -181,6 +181,34 @@ def metric_targets_met() -> CheckFn:
     return check
 
 
+def power_density_within_limit(metric_name: str = "power_density",
+                               limit_name: str = "lpd_current_limit") -> CheckFn:
+    """LPD 是上限类指标，单独对账；不能塞进 metric_targets_met（那里 target 当下限）。
+
+    没有现行值（房间类型未收录/未指定）时不做结论，但也不假装通过：detail 里写清原因。
+    """
+
+    def check(ctx: PipelineContext, run: StepRun) -> List[Check]:
+        value = run.result.metric(metric_name)
+        limit = run.result.metric(limit_name)
+        if value is None or limit is None:
+            return [Check(
+                name=f"{run.name}:LPD 现行值",
+                passed=True,
+                detail="没有 LPD 现行值可对账（房间类型未指定或未收录），跳过",
+            )]
+        passed = value <= limit + 1e-9
+        return [Check(
+            name=f"{run.name}:LPD<={limit:g} W/m2",
+            passed=passed,
+            detail=(f"power_density={value:g} W/m2，现行值 {limit:g} W/m2"
+                    if passed else
+                    f"power_density={value:g} W/m2，超过现行值 {limit:g} W/m2"),
+        )]
+
+    return check
+
+
 def artifact_exists(key: str, min_bytes: int = 1) -> CheckFn:
 
     def check(ctx: PipelineContext, run: StepRun) -> List[Check]:
@@ -372,4 +400,5 @@ __all__ = [
     "artifact_exists",
     "cross_step_metric_matches",
     "metric_targets_met",
+    "power_density_within_limit",
 ]

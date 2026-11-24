@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -199,6 +200,7 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
             "standard_key": room.standard_key,
             "standard_basis": room.standard_basis,
             "area_m2": round(room.area, 2),
+            "ceiling_height": room.ceiling_height,
             "target_lux": room.target_lux,
             "target_basis": room.target_basis,
             # 这是算法预估值，不是 DIALux 实算。实算只认 manifest 里的
@@ -277,4 +279,40 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
     }
 
 
-__all__ = ["SCHEMA_VERSION", "UNCOVERED_ITEMS", "build_report_package"]
+def load_report_package(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """读取 report_package，兼容历史 v1。
+
+    v1 的 ``actual_lux`` 本质是算法预估值，只是名字容易被误读成实测；v2 已改名为
+    ``estimated_lux`` 并加 ``value_source``。这里把 v1 一律按 estimated 归一，
+    不报错，审计链不断；但 warning 里会明说它不能当 DIALux 实算。
+    """
+    if not isinstance(payload, dict):
+        raise TypeError(f"report_package 必须是对象，读到 {type(payload).__name__}")
+    version = payload.get("schema_version")
+    if version == SCHEMA_VERSION:
+        return copy.deepcopy(payload)
+    if version != 1:
+        raise ValueError(
+            f"不支持的 report_package 版本：{version!r}（当前 {SCHEMA_VERSION}）")
+
+    out = copy.deepcopy(payload)
+    out["schema_version"] = SCHEMA_VERSION
+    warnings = list(out.get("warnings") or [])
+    warnings.append(
+        "report_package v1 已按 estimated 读入：v1 的 actual_lux 是算法预估值，"
+        "不是 DIALux 实算；实测只认 manifest 里 source=dialux_report 的产物")
+    out["warnings"] = warnings
+    for room in out.get("rooms") or []:
+        if not isinstance(room, dict):
+            continue
+        if "estimated_lux" not in room:
+            if "actual_lux" in room:
+                room["estimated_lux"] = room.pop("actual_lux")
+            elif "illuminance_avg" in room:
+                room["estimated_lux"] = room.pop("illuminance_avg")
+        room["value_source"] = "estimated"
+    return out
+
+
+__all__ = ["SCHEMA_VERSION", "UNCOVERED_ITEMS", "build_report_package",
+           "load_report_package"]

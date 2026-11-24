@@ -141,6 +141,9 @@ class RoomPlan:
     lpd_target_limit: Optional[float] = None
     lpd_compliant: Optional[bool] = None
     lpd_meets_target: Optional[bool] = None
+    #: 计算时使用的净高（米）。来源由调用方说明；IR 里的值可能是 ParseConfig 默认，
+    #: 不一定是从图纸实测出来的。
+    ceiling_height: Optional[float] = None
     #: 房间类型与对标依据。room_type 为空就是未指定，不出标准对标结论。
     room_type: str = ""
     standard_key: Optional[str] = None
@@ -707,6 +710,7 @@ def plan_layout(task: TaskSpec, *,
             lpd_target_limit=target_limit,
             lpd_compliant=lpd_compliant, lpd_meets_target=lpd_meets_target,
             lpd_basis=lpd_basis,
+            ceiling_height=float(space.geometry.height),
             room_type=str(space.room_type or ""),
             standard_key=(std.key if std else None),
             standard_basis=standard_basis,
@@ -724,6 +728,19 @@ def plan_layout(task: TaskSpec, *,
         f"利用系数取【{'调用方提供的表' if uf_table else '内置工程默认表'}】，"
         f"维护系数取 {maintenance:.2f}"
     )
+    for r in rooms:
+        if r.ceiling_height is not None:
+            assumptions.append(
+                f"空间 {r.space_id} 层高按 {r.ceiling_height:.2f} m 计算；"
+                "若该值来自 ParseConfig.default_ceil_h，它是假设，不是图纸实测")
+        if r.power_source:
+            if r.power_total_w and r.fixtures:
+                per = r.power_total_w / len(r.fixtures)
+                assumptions.append(
+                    f"空间 {r.space_id} 功率按 {per:.1f} W/盏 计（来源：{r.power_source}）；"
+                    "LPD 是估算值，换真实灯具功率后要重算")
+            else:
+                assumptions.append(f"空间 {r.space_id} 功率来源：{r.power_source}")
     assumptions.append("配光按半球朗伯近似（I(γ)=(Φ/π)cosγ）；真实面板需换实测 IES 配光")
     assumptions.append(
         "illuminance_avg 是含二次反射的设计值（乘了维护系数）；"
@@ -775,4 +792,14 @@ def plan_layout(task: TaskSpec, *,
         Metric(name="compliant", value=1.0 if all(
             r.uniformity_ok and r.predicted_avg_lumen >= r.target_lux for r in rooms) else 0.0, unit=""),
     ]
+    # LPD 是上限类指标，不能塞进 metric_targets_met（那里 target 一律当“下限”）。
+    # 这里只报「最差的一间房」的实测值与对应现行值；有无判据由 check 决定。
+    rated = [r for r in rooms
+             if r.power_density is not None and r.lpd_current_limit is not None]
+    if rated:
+        worst = max(rated, key=lambda r: r.power_density / r.lpd_current_limit)
+        metrics.append(Metric(name="power_density", value=round(worst.power_density, 2),
+                              unit="W/m2"))
+        metrics.append(Metric(name="lpd_current_limit", value=round(worst.lpd_current_limit, 2),
+                              unit="W/m2"))
     return LayoutPlan(rooms=rooms, metrics=metrics, assumptions=assumptions, warnings=all_warnings)

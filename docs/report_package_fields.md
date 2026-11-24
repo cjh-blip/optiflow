@@ -32,6 +32,7 @@
 | `standard_key` | str \| null | 判据表键；null = 未指定或未收录，**该房间不做标准对标** |
 | `standard_basis` | str | 人话版对标依据（中文类型名 + 各格出处） |
 | `area_m2` | float | 面积 |
+| `ceiling_height` | float \| null | 计算用净高（米）。可能是 ParseConfig 默认假设，看 `assumptions` 的来源说明 |
 | `target_lux` | float | 本房间照度目标 |
 | `target_basis` | str | 目标从哪来：空间自带 / 任务显式 / 判据表标准值（带表号）/ 内置默认 |
 | `estimated_lux` | float | 算法预估平均照度（流明法）。**不是 DIALux 实算**；实测只认 manifest 的 `dialux_report` 产物 |
