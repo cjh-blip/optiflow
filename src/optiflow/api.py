@@ -112,6 +112,8 @@ class _Handler(BaseHTTPRequestHandler):
                                   "POST /workflows", "GET /workflows",
                                   "GET /workflows/{run_id}",
                                   "POST /workflows/{run_id}/confirm",
+                                  "POST /workflows/{run_id}/select",
+                                  "POST /workflows/{run_id}/mark-stale",
                                   "POST /workflows/{run_id}/cancel",
                                   "GET /workflows/{run_id}/artifacts/{key}",
                                   "POST /import-dxf", "POST /assemble-report"],
@@ -207,6 +209,17 @@ class _Handler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 self._send(200, self.service.workflow.confirm(
                     run_id, body.get("confirmations") or {}))
+            elif path.startswith("/workflows/") and path.endswith("/select"):
+                run_id = [p for p in path.split("/") if p][1]
+                body = self._read_json()
+                self._send(200, self.service.workflow.select(
+                    run_id, body.get("selection") or {},
+                    basis=str(body.get("basis") or "")))
+            elif path.startswith("/workflows/") and path.endswith("/mark-stale"):
+                run_id = [p for p in path.split("/") if p][1]
+                body = self._read_json()
+                self._send(200, self.service.workflow.mark_stale(
+                    run_id, str(body.get("reason") or "")))
             elif path.startswith("/workflows/") and path.endswith("/cancel"):
                 run_id = [p for p in path.split("/") if p][1]
                 has_body = int(self.headers.get("Content-Length") or 0) > 0

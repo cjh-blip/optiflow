@@ -99,6 +99,16 @@ def test_http_workflow_parse_confirm_and_artifact(live) -> None:
     assert status == 200, confirmed
     assert confirmed["stage"] == "confirmed"
 
+    # 选灯快照
+    status, selected = _post(f"{base}/workflows/{run_id}/select", {
+        "selection": {"items": [{"count": 4, "sku": "TEST-36W",
+                                   "name": "测试面板灯", "rated_power_w": 36,
+                                   "cct_k": 4000, "ra": 80}]},
+        "basis": "HTTP 测试"})
+    assert status == 200, selected
+    assert selected["stage"] == "selected"
+    assert selected["selection_fingerprint"]
+
     # 产物下载：只认清单里的 key
     status, raw = _get(f"{base}/workflows/{run_id}/artifacts/ir")
     assert status == 200

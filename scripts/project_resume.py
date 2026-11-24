@@ -27,7 +27,8 @@ from optiflow.service import build_default_service  # noqa: E402
 
 
 def _task(target_lux: float = 400.0) -> TaskSpec:
-    # 目标 400：208 那间屋（97.66 m²）flux 3000 实测算出 406.7lx，能过校验；
+    # 目标 400：这张 11.9×8.78 简化矩形（层高 4.0）flux 3000 算出 406.7lx，能过校验；
+    # 208 真图（17 点、层高 2.8）在目标 500 下补灯后 524.8 lx，但 U0/LPD 仍不达标。
     # 用 500 会在 plan 步就不达标，版本数钉不住。
     return TaskSpec(
         kind="layout",

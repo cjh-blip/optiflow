@@ -3,13 +3,24 @@
 为什么不能只靠 JobStore：
 
 - JobStore 存的是「任务快照」，回答 status 够用；它回答不了「这次运行用了哪份输入、
-  谁确认了什么、产物哈希是多少、这个数是预测还是实测」。
+  谁确认了什么、选的是哪款灯、产物哈希是多少、这个数是预估还是 DIALux 实算」。
 - JobStore 的字段是有限集合，往里加运行语义会把「通用任务」和「照明工作流」
   搅成一层。RunManifest 是运行的身份与证据链，JobStore 继续只做任务快照。
 
 一次运行一个目录：``<业务根>/runs/<run_id>/manifest.json``，产物放同目录的
 ``artifacts/`` 下。清单里每个产物都记 ``path + bytes + sha256 + source``，
 下载按 key 走白名单，不接受调用方给路径。
+
+来源语义（2026-11-24 定死，趁还没有下游依赖）：
+
+- ``estimated``：算法预估，未进 DIALux；
+- ``dialux_report``：DIALux 实算报表，唯一的「实测」证据；
+- ``report``：由上述数据生成的报告文档，本身不证明实测；
+- ``delivery``：交付包，只有 ``dialux_report`` 在场时才允许出现；
+- ``input``：输入或解析产物。
+
+``delivered`` 只能由非 stale 的 ``dialux_report`` 触发。``actual_lux`` 这类
+「看起来像实测」的字段不再从预测值直接命名，预测就是 ``estimated_lux``。
 
 版本纪律与 project_store 一致：读到不认识的 schema_version 一律报错，
 不猜、不静默升级。旧记录能读就读，读不懂就说清楚。
@@ -22,14 +33,19 @@ import time
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Set
 
 from pydantic import BaseModel, Field
 
-from .fsutil import atomic_write_bytes, sha256_bytes, sha256_file
+from .fsutil import (
+    atomic_write_bytes,
+    current_process_started_at,
+    sha256_bytes,
+    sha256_file,
+)
 
 #: 清单格式版本。字段含义变化时 +1。
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 #: 业务根下的运行目录名。
 RUNS_DIR = "runs"
@@ -57,6 +73,14 @@ class ManifestError(Exception):
         self.path = path
         self.hint = hint
         super().__init__(message)
+
+
+class QuantityMismatch(ValueError):
+    """选灯数量与 DIALux 实际落灯数量不一致。
+
+    这不是「警告」：数量不一致时报告里的照度/LPD 都不属于这次方案，
+    必须失败，不能出报告，更不能 delivered。
+    """
 
 
 class RunStatus(str, Enum):
@@ -88,7 +112,8 @@ class WorkflowStage(str, Enum):
     DELIVERED = "delivered"
 
 
-#: 业务阶段只能向前。跳步允许（纯计算可以不走真机），回退不允许。
+#: 业务阶段只能向前。跳步允许（纯计算可以不走真机），回退只允许一种情况：
+#: delivered 因 stale 撤回。撤回走 _withdraw_delivery，不走 advance。
 STAGE_ORDER: tuple[WorkflowStage, ...] = (
     WorkflowStage.QUEUED,
     WorkflowStage.PARSED,
@@ -100,8 +125,25 @@ STAGE_ORDER: tuple[WorkflowStage, ...] = (
 )
 _STAGE_INDEX = {stage: index for index, stage in enumerate(STAGE_ORDER)}
 
-#: 产物来源。预测与实测必须分开，报告里不能混用。
-ArtifactSource = Literal["input", "prediction", "real", "report", "delivery", "other"]
+#: 产物来源。预估与实算必须分开，报告与交付不能互相冒充。
+ArtifactSource = Literal[
+    "input", "estimated", "dialux_report", "report", "delivery", "other",
+]
+
+#: stale 触发面：改什么，哪些来源的产物失效。
+#: 旧产物保留但标 stale；delivered 一律撤（见 RunManifest.mark_stale）。
+STALE_SCOPE: Dict[str, frozenset[str]] = {
+    "input_changed": frozenset({"input", "estimated", "dialux_report", "report", "delivery"}),
+    "confirmation_changed": frozenset({"estimated", "dialux_report", "report", "delivery"}),
+    "criteria_changed": frozenset({"estimated", "report", "delivery"}),
+    "luminaire_changed": frozenset({"estimated", "dialux_report", "report", "delivery"}),
+}
+STALE_REASONS = tuple(STALE_SCOPE)
+
+#: 会连带把选灯快照标 stale 的触发面。判据改了不必然换灯，所以不在里面。
+SELECTION_INVALIDATING = frozenset({
+    "input_changed", "confirmation_changed", "luminaire_changed",
+})
 
 
 class ArtifactRef(BaseModel):
@@ -114,6 +156,9 @@ class ArtifactRef(BaseModel):
     source: ArtifactSource = "other"
     step: str = ""
     created_at: datetime = Field(default_factory=_now)
+    #: 输入/确认/判据/灯具变更后，旧产物保留但标 stale，不删除。
+    stale: bool = False
+    stale_reason: Optional[str] = None
 
 
 class Receipt(BaseModel):
@@ -130,12 +175,40 @@ class Receipt(BaseModel):
 
 
 class RunEvent(BaseModel):
-    """阶段或状态的一次变化。用统一形状，界面不用记两套时间线。"""
+    """阶段、状态或 stale 的一次变化。"""
 
-    kind: Literal["stage", "status"]
+    kind: Literal["stage", "status", "stale"]
     value: str
     note: str = ""
     at: datetime = Field(default_factory=_now)
+
+
+class SelectionItem(BaseModel):
+    """选中的一款灯及其数量。一款灯一行，混装就多行。"""
+
+    count: int = Field(ge=1)
+    sku: str = ""
+    name: str = ""
+    rated_power_w: Optional[float] = None
+    cct_k: Optional[int] = None
+    ra: Optional[float] = None
+    ies_path: Optional[str] = None
+    ies_sha256: Optional[str] = None
+
+
+class SelectionSnapshot(BaseModel):
+    """选灯快照。后续 STF、落灯、报告都引这一组，不各自查库。"""
+
+    items: List[SelectionItem] = Field(default_factory=list)
+    basis: str = ""
+    created_at: datetime = Field(default_factory=_now)
+
+    @property
+    def total_count(self) -> int:
+        return sum(item.count for item in self.items)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return self.model_dump(mode="json")
 
 
 class RunManifest(BaseModel):
@@ -146,6 +219,8 @@ class RunManifest(BaseModel):
     project_id: str
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
+    #: 真正开跑的时刻（wall time）。重启认账用它区分 pid 复用。
+    started_at: Optional[float] = None
     #: 写入这份清单的进程。重启认账靠它区分「自己人」与「上次的人」。
     pid: Optional[int] = None
 
@@ -159,12 +234,18 @@ class RunManifest(BaseModel):
     stage: WorkflowStage = WorkflowStage.QUEUED
     status: RunStatus = RunStatus.QUEUED
 
+    #: 选灯快照与指纹。后续阶段只认这一组，不再回灯库查。
+    selection: Optional[SelectionSnapshot] = None
+    selection_fingerprint: Optional[str] = None
+    selection_stale: bool = False
+
     #: 各阶段的摘要（解析概要、选中灯具、交付清单……）。只放小对象，
     #: 大块内容走 artifacts，避免清单变成第二个数据库。
     details: Dict[str, Any] = Field(default_factory=dict)
     artifacts: List[ArtifactRef] = Field(default_factory=list)
     receipts: List[Receipt] = Field(default_factory=list)
     events: List[RunEvent] = Field(default_factory=list)
+    stale_reasons: List[str] = Field(default_factory=list)
 
     error: Optional[str] = None
     cancel_requested: bool = False
@@ -184,6 +265,11 @@ class RunManifest(BaseModel):
     def terminal(self) -> bool:
         return self.status in TERMINAL_STATUSES
 
+    def has_source(self, source: str, *, include_stale: bool = False) -> bool:
+        return any(
+            ref.source == source and (include_stale or not ref.stale)
+            for ref in self.artifacts)
+
     # ------------------------------------------------------------ 记录
     def _touch(self) -> None:
         self.updated_at = _now()
@@ -195,6 +281,8 @@ class RunManifest(BaseModel):
     def mark_running(self) -> None:
         if self.terminal:
             raise ValueError(f"运行 {self.run_id} 已是终态 {self.status.value}，不能再开跑")
+        if self.started_at is None:
+            self.started_at = time.time()
         if self.status is RunStatus.QUEUED:
             self.status = RunStatus.RUNNING
             self._event("status", RunStatus.RUNNING.value)
@@ -206,6 +294,8 @@ class RunManifest(BaseModel):
         if _STAGE_INDEX[stage] <= _STAGE_INDEX[self.stage]:
             raise ValueError(
                 f"阶段只能向前：当前 {self.stage.value}，目标 {stage.value}")
+        if stage is WorkflowStage.DELIVERED:
+            self._require_real_evidence()
         if self.status is RunStatus.QUEUED:
             self.status = RunStatus.RUNNING
             self._event("status", RunStatus.RUNNING.value)
@@ -249,6 +339,127 @@ class RunManifest(BaseModel):
         self._touch()
         return receipt
 
+    # ------------------------------------------------------------ 选灯
+    def select(self, selection: SelectionSnapshot, *, basis: str = "") -> SelectionSnapshot:
+        """记录选灯快照。只允许在 confirmed 之后、selected 之前/同一次幂等重放。"""
+        if self.terminal:
+            raise ValueError(f"运行 {self.run_id} 已是终态 {self.status.value}，不能选灯")
+        if not selection.items:
+            raise ValueError("选灯快照不能为空：至少一款灯")
+        if basis:
+            selection.basis = basis
+        fingerprint = fingerprint_of(
+            selection.model_dump(mode="json"), namespace="selection")
+        if self.stage is WorkflowStage.SELECTED:
+            if fingerprint == self.selection_fingerprint:
+                return self.selection or selection
+            raise ValueError(
+                f"运行 {self.run_id} 已选过灯；要换灯请开新运行，"
+                f"否则下游产物会与选灯快照对不上")
+        if self.stage is not WorkflowStage.CONFIRMED:
+            raise ValueError(
+                f"选灯前先确认解析结果（当前 {self.stage.value}）")
+        self.selection = selection
+        self.selection_fingerprint = fingerprint
+        self.selection_stale = False
+        self.advance(WorkflowStage.SELECTED, "选灯快照已确认")
+        self.record_receipt(
+            "select", True, detail=f"{selection.total_count} 件",
+            raw={"selection_fingerprint": fingerprint})
+        return selection
+
+    # ------------------------------------------------------------ 实算与交付
+    def _require_real_evidence(self) -> None:
+        if not self.has_source("dialux_report"):
+            raise ValueError(
+                "delivered 只能由 dialux_report 触发：没有非 stale 的 DIALux 实算产物")
+
+    def record_real_results(self, *, actual_count: int,
+                            metrics: Optional[Dict[str, Any]] = None,
+                            report_path: str | Path | None = None,
+                            note: str = "") -> Optional[ArtifactRef]:
+        """记录 DIALux 实算结果。数量与选灯快照不一致时必须失败。
+
+        失败时只留 receipt 与事件，不登记 report/delivery 产物，也不推进到
+        real_results 之后的任何阶段。这样报告与交付在结构上就拿不到「假的实测」。
+        """
+        if self.selection is None:
+            raise ValueError("没有选灯快照，不能记录实算结果")
+        selected = self.selection.total_count
+        actual = int(actual_count)
+        if actual != selected:
+            message = (
+                f"选灯 {selected} 件，DIALux 实际落 {actual} 件；"
+                f"数量不一致，不能出报告/交付")
+            self.record_receipt(
+                "real_results", False, message,
+                raw={"selected_count": selected, "actual_count": actual})
+            self.fail(message)
+            raise QuantityMismatch(message)
+
+        ref: Optional[ArtifactRef] = None
+        if report_path is not None:
+            ref = self.add_artifact(
+                "dialux_report", report_path, source="dialux_report",
+                step="real_results")
+        self.details["real_results"] = {
+            "actual_count": actual,
+            "metrics": dict(metrics or {}),
+            "note": note,
+        }
+        if _STAGE_INDEX[self.stage] < _STAGE_INDEX[WorkflowStage.REAL_RESULTS]:
+            self.advance(WorkflowStage.REAL_RESULTS, "DIALux 实算结果回读")
+        self.record_receipt(
+            "real_results", True, detail=f"{actual} 件",
+            raw={"selected_count": selected, "actual_count": actual})
+        return ref
+
+    def deliver(self, note: str = "") -> None:
+        """交付。前置是 non-stale 的 dialux_report；预测/预估不能触发。"""
+        if self.stage is WorkflowStage.DELIVERED:
+            return
+        self._require_real_evidence()
+        if _STAGE_INDEX[self.stage] < _STAGE_INDEX[WorkflowStage.REAL_RESULTS]:
+            raise ValueError("还没有实算结果，不能交付")
+        self.advance(WorkflowStage.DELIVERED, note or "交付")
+        self.record_receipt("deliver", True, note)
+
+    # ------------------------------------------------------------ stale
+    def mark_stale(self, reason: str) -> List[str]:
+        """按触发面把对应来源的产物标 stale。旧产物保留，不删除。
+
+        delivered 一律撤回：交付包里已经有数，输入/确认/判据/灯具一变，
+        它就不再是这次方案的交付物。
+        """
+        if reason not in STALE_SCOPE:
+            raise ValueError(
+                f"未知 stale 原因 {reason!r}；可用：{', '.join(STALE_REASONS)}")
+        sources: Set[str] = set(STALE_SCOPE[reason])
+        touched: List[str] = []
+        for ref in self.artifacts:
+            if ref.source in sources and not ref.stale:
+                ref.stale = True
+                ref.stale_reason = reason
+                touched.append(ref.key)
+        if reason not in self.stale_reasons:
+            self.stale_reasons.append(reason)
+        if reason in SELECTION_INVALIDATING:
+            self.selection_stale = True
+        if self.stage is WorkflowStage.DELIVERED:
+            self._withdraw_delivery(reason)
+        self._event("stale", reason, f"{len(touched)} 个产物标记 stale")
+        self._touch()
+        return touched
+
+    def _withdraw_delivery(self, reason: str) -> None:
+        """delivered 撤回：阶段退回 real_results，状态回到 running。"""
+        if self.stage is not WorkflowStage.DELIVERED:
+            return
+        self.stage = WorkflowStage.REAL_RESULTS
+        self.status = RunStatus.RUNNING
+        self._event("status", RunStatus.RUNNING.value, f"delivered 已撤回：{reason}")
+
+    # ------------------------------------------------------------ 终态
     def fail(self, error: str) -> None:
         if self.terminal:
             return
@@ -399,19 +610,33 @@ class ManifestStore:
         return out
 
     # ------------------------------------------------------------ 重启认账
-    def reap_interrupted(self, *, pid: Optional[int] = None) -> List[str]:
+    def reap_interrupted(self, *, pid: Optional[int] = None,
+                         process_started_at: Optional[float] = None) -> List[str]:
         """把上一个进程留下的在途运行标成 interrupted，返回被标的 run_id。
 
-        跳过 pid 相同的记录：那是本进程自己起的运行，还在跑。
+        跳过时不能只看 pid：Windows 会复用 pid。若记录的 ``started_at`` 早于
+        本进程启动时刻，即使 pid 相同也说明是上一辈子的事，照样认成 interrupted。
+        拿不到进程启动时刻时退回只看 pid（已知边界）。
         """
         me = pid if pid is not None else os.getpid()
+        process_start = (process_started_at if process_started_at is not None
+                         else current_process_started_at())
         touched: List[str] = []
         for manifest in self.list():
             if manifest.status not in IN_FLIGHT_STATUSES:
                 continue
-            if manifest.pid == me:
+            started = (manifest.started_at if manifest.started_at is not None
+                       else manifest.created_at.timestamp())
+            same_process = manifest.pid == me
+            if same_process and process_start is not None and started < process_start - 1.0:
+                same_process = False
+            if same_process:
                 continue
-            manifest.interrupt("上一次运行中断（进程已退出），这不是最终结果")
+            reason = (
+                "pid 复用：记录开始时间早于当前进程启动，按上一次运行中断处理"
+                if manifest.pid == me else
+                "上一次运行中断（进程已退出），这不是最终结果")
+            manifest.interrupt(reason)
             try:
                 self.save(manifest)
             except OSError:
@@ -428,13 +653,19 @@ __all__ = [
     "MANIFEST_NAME",
     "ManifestError",
     "ManifestStore",
+    "QuantityMismatch",
     "Receipt",
     "RUNS_DIR",
     "RunEvent",
     "RunManifest",
     "RunStatus",
     "SCHEMA_VERSION",
+    "SELECTION_INVALIDATING",
     "STAGE_ORDER",
+    "STALE_REASONS",
+    "STALE_SCOPE",
+    "SelectionItem",
+    "SelectionSnapshot",
     "TERMINAL_STATUSES",
     "WorkflowStage",
     "fingerprint_of",

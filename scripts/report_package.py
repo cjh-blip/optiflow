@@ -113,7 +113,7 @@ def _dump(title: str, pkg: dict, out_dir: Path) -> None:
                    else ("合规" if lpd["compliant"] else "不合规"))
         print(f"  {r['space_id']}  类型={r['room_type'] or '未指定'}  面积={r['area_m2']} m²")
         print(f"    照度 目标={r['target_lux']:.0f}（{r['target_basis']}）  "
-              f"实测={r['actual_lux']}  达标={r['illuminance_ok']}")
+              f"预估={r['estimated_lux']}（{r['value_source']}）  达标={r['illuminance_ok']}")
         print(f"    U0   要求={r['u0_required']:.2f}（{r['u0_basis']}）  "
               f"实测={r['u0']}  达标={r['u0_ok']}")
         print(f"    LPD  实测={lpd['actual']}  现行值≤{cur} → {verdict}  "

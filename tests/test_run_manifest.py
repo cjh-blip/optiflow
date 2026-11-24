@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 
 from optiflow.run_manifest import (
     ManifestError,
     ManifestStore,
+    QuantityMismatch,
     RunManifest,
     RunStatus,
+    SelectionItem,
+    SelectionSnapshot,
     WorkflowStage,
     fingerprint_of,
 )
@@ -86,7 +90,7 @@ def test_confirmation_fingerprint_uses_its_own_namespace() -> None:
 
 # ---------------------------------------------------------------- 阶段与产物
 
-def test_stage_moves_forward_only_and_delivered_is_done() -> None:
+def test_stage_moves_forward_only_and_delivered_requires_real_report(tmp_path) -> None:
     manifest = _manifest()
     manifest.mark_running()
     manifest.advance(WorkflowStage.PARSED)
@@ -95,6 +99,13 @@ def test_stage_moves_forward_only_and_delivered_is_done() -> None:
     with pytest.raises(ValueError, match="只能向前"):
         manifest.advance(WorkflowStage.PARSED)
 
+    # 没有 dialux_report 时 delivered 必须拒绝：预测/预估不能触发交付
+    with pytest.raises(ValueError, match="dialux_report"):
+        manifest.advance(WorkflowStage.DELIVERED)
+
+    report = tmp_path / "dialux_report.json"
+    report.write_text('{"source": "dialux"}', encoding="utf-8")
+    manifest.add_artifact("dialux_report", report, source="dialux_report")
     manifest.advance(WorkflowStage.DELIVERED)
     assert manifest.stage is WorkflowStage.DELIVERED
     assert manifest.status is RunStatus.DONE
@@ -156,9 +167,154 @@ def test_reap_skips_own_pid_and_terminal(tmp_path) -> None:
 
     done = _manifest("run-done", pid=999_999)
     done.mark_running()
+    report = tmp_path / "dialux_report.json"
+    report.write_text('{"source": "dialux"}', encoding="utf-8")
+    done.add_artifact("dialux_report", report, source="dialux_report")
     done.advance(WorkflowStage.DELIVERED)
     store.save(done)
 
     assert store.reap_interrupted(pid=os.getpid()) == []
     assert store.load("run-mine").status is RunStatus.RUNNING
     assert store.load("run-done").status is RunStatus.DONE
+
+
+def test_reap_uses_started_at_to_defeat_pid_reuse(tmp_path) -> None:
+    """pid 相同但 started_at 早于本进程启动：按上一辈子处理。"""
+    store = ManifestStore(tmp_path)
+    old = _manifest("run-oldpid", pid=os.getpid())
+    old.mark_running()
+    old.started_at = time.time() - 3600
+    store.save(old)
+
+    current = _manifest("run-current", pid=os.getpid())
+    current.mark_running()
+    current.started_at = time.time()
+    store.save(current)
+
+    touched = store.reap_interrupted(
+        pid=os.getpid(), process_started_at=time.time() - 60)
+    assert touched == ["run-oldpid"]
+    assert store.load("run-oldpid").status is RunStatus.INTERRUPTED
+    assert store.load("run-current").status is RunStatus.RUNNING
+
+
+# ---------------------------------------------------------------- 选灯 / stale / 实算
+
+def _selection(count: int = 4) -> SelectionSnapshot:
+    return SelectionSnapshot(items=[SelectionItem(
+        count=count, sku="TEST-36W", name="测试面板灯 36W",
+        rated_power_w=36.0, cct_k=4000, ra=80,
+    )])
+
+
+def _add_file(tmp_path, name: str, text: str = "x") -> str:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def test_selection_requires_confirmation_and_is_idempotent() -> None:
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    with pytest.raises(ValueError, match="先确认"):
+        manifest.select(_selection())
+
+    manifest.advance(WorkflowStage.CONFIRMED)
+    selection = _selection()
+    manifest.select(selection)
+    assert manifest.stage is WorkflowStage.SELECTED
+    assert manifest.selection is selection
+    assert manifest.selection.total_count == 4
+    assert manifest.selection_fingerprint
+
+    # 同一份快照重放是幂等的
+    manifest.select(selection)
+    # 换数量必须开新运行
+    with pytest.raises(ValueError, match="已选过灯"):
+        manifest.select(_selection(5))
+
+
+def test_record_real_results_mismatch_fails_without_report(tmp_path) -> None:
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    manifest.select(_selection(4))
+
+    with pytest.raises(QuantityMismatch, match="4 件"):
+        manifest.record_real_results(actual_count=12)
+
+    assert manifest.status is RunStatus.FAILED
+    assert manifest.stage is WorkflowStage.SELECTED
+    assert manifest.artifact("dialux_report") is None
+    assert manifest.artifact("report") is None
+    with pytest.raises(ValueError):
+        manifest.deliver()
+
+
+def test_record_real_results_match_then_deliver(tmp_path) -> None:
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    manifest.select(_selection(4))
+    report = _add_file(tmp_path, "dialux_report.pdf")
+    manifest.record_real_results(
+        actual_count=4, metrics={"illuminance_avg": 714.0},
+        report_path=report)
+    assert manifest.stage is WorkflowStage.REAL_RESULTS
+    assert manifest.has_source("dialux_report")
+    manifest.deliver()
+    assert manifest.stage is WorkflowStage.DELIVERED
+    assert manifest.status is RunStatus.DONE
+
+
+def test_stale_input_marks_downstream_and_withdraws_delivery(tmp_path) -> None:
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    manifest.select(_selection(4))
+    manifest.add_artifact("input", _add_file(tmp_path, "input.json"), source="input")
+    manifest.add_artifact("estimated", _add_file(tmp_path, "estimated.json"), source="estimated")
+    manifest.add_artifact("dialux_report", _add_file(tmp_path, "dialux.pdf"),
+                          source="dialux_report")
+    manifest.add_artifact("report", _add_file(tmp_path, "report.md"), source="report")
+    manifest.add_artifact("delivery", _add_file(tmp_path, "pkg.zip"), source="delivery")
+    manifest.advance(WorkflowStage.INPUTS_READY)
+    manifest.advance(WorkflowStage.REAL_RESULTS)
+    manifest.advance(WorkflowStage.DELIVERED)
+
+    touched = manifest.mark_stale("input_changed")
+    assert set(touched) == {"input", "estimated", "dialux_report", "report", "delivery"}
+    assert all(ref.stale for ref in manifest.artifacts)
+    assert manifest.stage is WorkflowStage.REAL_RESULTS
+    assert manifest.status is RunStatus.RUNNING
+    assert manifest.selection_stale is True
+    assert "input_changed" in manifest.stale_reasons
+
+
+def test_stale_criteria_does_not_invalidate_selection(tmp_path) -> None:
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    manifest.select(_selection(4))
+    manifest.add_artifact("estimated", _add_file(tmp_path, "estimated.json"), source="estimated")
+    manifest.add_artifact("dialux_report", _add_file(tmp_path, "dialux.pdf"),
+                          source="dialux_report")
+    manifest.add_artifact("report", _add_file(tmp_path, "report.md"), source="report")
+    manifest.add_artifact("delivery", _add_file(tmp_path, "pkg.zip"), source="delivery")
+    manifest.advance(WorkflowStage.INPUTS_READY)
+    manifest.advance(WorkflowStage.REAL_RESULTS)
+    manifest.advance(WorkflowStage.DELIVERED)
+
+    manifest.mark_stale("criteria_changed")
+    assert manifest.selection_stale is False
+    assert manifest.artifact("estimated").stale is True
+    assert manifest.artifact("report").stale is True
+    assert manifest.artifact("delivery").stale is True
+    # 判据变了不等于物理实测失效
+    assert manifest.artifact("dialux_report").stale is False
+    assert manifest.stage is WorkflowStage.REAL_RESULTS

@@ -392,6 +392,9 @@ def plan_layout(task: TaskSpec, *,
         # **筛完的实布盏数**算的——不补回来，实际照度永远低于目标。
         # 实测（97.66 m²、UF 0.6365、MF 0.80、Φ3000）：名义 20/26/32 盏，
         # 实布只有 16/22/26 盏，照度 250.3/344.1/406.7，恒为目标值的 0.81~0.83。
+        # 上述 406.7 是补灯前的历史值（旧测法：层高 4.0、目标 500、名义 32/实布 26）。
+        # 2026-11-24 用 208 真图（17 点轮廓、层高 2.8、目标 500、MF 0.80）复测：
+        # 补灯后 524.8 lx，但 U0 0.501 / LPD 8.91 仍不达标；406.7 不再代表当前默认结果。
         nominal_count = count
         supplement: Optional[Dict[str, Any]] = None
         dropped_ratio = 1.0 - (layout.count / nominal_count if nominal_count else 1.0)

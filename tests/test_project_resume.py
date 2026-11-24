@@ -20,9 +20,11 @@ from optiflow.service import build_default_service
 
 
 def _task(target_lux: float = 400.0) -> TaskSpec:
-    """目标 400：208 那间屋实测算出 406.7lx，能过校验，两步流水线都会归档。
+    """目标 400：这张 11.9×8.78 的简化矩形（层高 4.0）算出 406.7lx，能过校验。
 
-    用 500 的话 plan 步就不达标，只归档一步，版本数没法钉。
+    这不是 208 真图（17 点轮廓、层高 2.8）的默认值：208 在目标 500 下补灯后
+    524.8 lx，但 U0/LPD 仍不达标（见 dev-state 2026-11-24）。
+    用 500 的话这张简化矩形在 plan 步就不达标，只归档一步，版本数没法钉。
     """
     return TaskSpec(
         kind="layout",

@@ -15,7 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from optiflow.run_manifest import ManifestStore, RunManifest, WorkflowStage
+from optiflow.run_manifest import (
+    ManifestStore,
+    QuantityMismatch,
+    RunManifest,
+    WorkflowStage,
+)
 from optiflow.service import PlatformService, build_default_registry
 from optiflow.workflow import WorkflowService
 
@@ -99,6 +104,44 @@ def test_confirm_advances_and_rejects_changed_confirmation(tmp_path) -> None:
     # 换确认内容必须开新运行，不能原地改
     with pytest.raises(ValueError, match="开新运行"):
         service.workflow.confirm(run_id, {"rooms": {"r1": False}})
+
+
+def test_select_after_confirm_records_snapshot(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {"rooms": {"r1": True}})
+
+    snap = service.workflow.select(run_id, {
+        "items": [{"count": 4, "sku": "TEST-36W", "name": "测试面板灯",
+                   "rated_power_w": 36, "cct_k": 4000, "ra": 80}],
+    }, basis="测试选型")
+    assert snap["stage"] == "selected"
+    assert snap["selection"]["items"][0]["count"] == 4
+    assert snap["selection_fingerprint"]
+
+    stale = service.workflow.mark_stale(run_id, "confirmation_changed")
+    assert stale["selection_stale"] is True
+    assert "confirmation_changed" in stale["stale_reasons"]
+
+
+def test_real_result_mismatch_persists_failed_without_report(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {"rooms": {"r1": True}})
+    service.workflow.select(run_id, {
+        "items": [{"count": 4, "sku": "TEST-36W", "name": "测试面板灯"}],
+    })
+
+    with pytest.raises(QuantityMismatch, match="4 件.*12 件"):
+        service.workflow.record_real_results(run_id, actual_count=12)
+
+    snap = service.workflow.status(run_id)
+    assert snap["status"] == "failed"
+    assert not any(a["source"] in ("dialux_report", "report")
+                   for a in snap["artifacts"])
+    assert all(e["value"] != "delivered" for e in snap["events"])
 
 
 def test_confirm_before_parse_is_refused(tmp_path) -> None:

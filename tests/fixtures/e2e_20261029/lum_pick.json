@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "luminaires": [
+    {
+      "room_id": "2F",
+      "room_name": "2F",
+      "room_area_m2": 16.0,
+      "target_lux": 500.0,
+      "sku": null,
+      "name": "测试面板灯 600x600 36W",
+      "flux": 3600.0,
+      "watt": 36,
+      "ugr": 19,
+      "ies_path": "D:\\homework\\optiflow-app\\tests\\fixtures\\ies\\panel_36w.ies",
+      "count": 3
+    },
+    {
+      "room_id": "LINEARC_000_E17_3130",
+      "room_name": "LINEARC_000_E17_3130",
+      "room_area_m2": 6.243,
+      "target_lux": 500.0,
+      "sku": null,
+      "name": "测试面板灯 600x600 36W",
+      "flux": 3600.0,
+      "watt": 36,
+      "ugr": 19,
+      "ies_path": "D:\\homework\\optiflow-app\\tests\\fixtures\\ies\\panel_36w.ies",
+      "count": 1
+    }
+  ],
+  "library": {
+    "path": "D:\\tmp\\e2e_B\\lamp_lib.json",
+    "picked": null
+  }
+}
