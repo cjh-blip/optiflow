@@ -169,6 +169,7 @@ def test_given_layout_evaluation_carries_u0_calibration() -> None:
     assert calib["algorithm_u0"] == pytest.approx(0.6836)
     assert calib["dialux_u0"] == pytest.approx(0.68)
     assert calib["algorithm_minus_dialux"] == pytest.approx(0.0036)
+    assert calib["cross_check_208_28"]["algorithm_minus_dialux"] == pytest.approx(0.0603)
 
 
 def test_plan_records_u0_calibration_in_assumptions_and_metric_status() -> None:
