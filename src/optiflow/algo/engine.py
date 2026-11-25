@@ -28,6 +28,7 @@ from ..u0_calibration import calibration_assumption, calibration_metric_status
 from ..illuminance_calibration import (
     calibration_assumption as illuminance_calibration_assumption,
     calibration_metric_status as illuminance_calibration_metric_status,
+    k_scaling_assumption,
 )
 from .layout import (
     DEFAULT_EDGE_FACTOR,
@@ -788,6 +789,8 @@ def plan_layout(task: TaskSpec, *,
     assumptions.append(f"均匀度按 {spacing} m 网格、距墙 {margin} m 边距采样")
     assumptions.append(calibration_assumption())
     assumptions.append(illuminance_calibration_assumption())
+    if any((r.room_index or 0.0) >= 2.0 for r in rooms):
+        assumptions.append(k_scaling_assumption())
     assumptions.append(
         "边缘间距因子：" + "、".join(
             f"{r.space_id}={r.edge_factor:.2f}" for r in rooms

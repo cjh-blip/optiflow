@@ -169,7 +169,8 @@ def test_given_layout_evaluation_carries_u0_calibration() -> None:
     assert calib["algorithm_u0"] == pytest.approx(0.6836)
     assert calib["dialux_u0"] == pytest.approx(0.68)
     assert calib["algorithm_minus_dialux"] == pytest.approx(0.0036)
-    assert calib["cross_check_208_28"]["algorithm_minus_dialux"] == pytest.approx(0.0603)
+    assert calib["cross_check_208_28"]["status"] == "pending"
+    assert calib["cross_check_208_28"]["algorithm_u0"] == pytest.approx(0.4631)
     illum = result["illuminance_calibration"]
     assert illum["algorithm"]["illuminance_lx"] == pytest.approx(603.9)
     assert illum["dialux"]["illuminance_lx"] == pytest.approx(714.0)
@@ -184,3 +185,14 @@ def test_plan_records_u0_calibration_in_assumptions_and_metric_status() -> None:
     assert any("照度口径校准" in a and "603.9" in a for a in plan.assumptions)
     assert room.metric_status["uniformity_u0_calibration"] == "single_case:+0.0036"
     assert room.metric_status["illuminance_avg_calibration"] == "single_case:-15.4%"
+
+
+def test_k_scaling_expectation_is_written_for_large_room() -> None:
+    task = _task()
+    task.spaces[0].geometry = Geometry(
+        kind="room", height=3.0,
+        outline=[Point(x=0.0, y=0.0), Point(x=20.0, y=0.0),
+                 Point(x=20.0, y=15.0), Point(x=0.0, y=15.0)])
+    plan = plan_layout(task)
+    assert any("K=3~4" in a and "20%~25%" in a and "未验证" in a
+               for a in plan.assumptions)
