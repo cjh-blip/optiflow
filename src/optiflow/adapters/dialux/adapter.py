@@ -71,11 +71,21 @@ def task_to_dialux_ir(task: TaskSpec, *, project_name: str) -> Dict[str, Any]:
             unplaced.append(fixture.id)
             continue
         z = fixture.position.z or target["ceil_h"]
+        rot = [
+            float(fixture.properties.get("rot_x", 0.0)),
+            float(fixture.properties.get("rot_y", 0.0)),
+            float(fixture.properties.get("rot_z", 0.0)),
+        ]
+        if rot == [0.0, 0.0, 0.0] and fixture.rotation is not None:
+            rot[2] = float(fixture.rotation)
         target["luminaires"].append({
             "symbol": fixture.name or fixture.id,
             "x": fixture.position.x,
             "y": fixture.position.y,
             "z": z,
+            "rotation": rot,
+            # 给定灯位（given=1）要逐位保真；算法建议灯位沿用冻结基准的 3 位。
+            "precise": bool(fixture.properties.get("given")),
             "catalog_match": True,
             "kind": "point",
         })

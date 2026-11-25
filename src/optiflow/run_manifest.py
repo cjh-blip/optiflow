@@ -196,16 +196,51 @@ class SelectionItem(BaseModel):
     ies_sha256: Optional[str] = None
 
 
+class SelectionPlacement(BaseModel):
+    """外部给定的单个灯位。坐标单位米，rotation 为 STF 的 X/Y/Z 角度。"""
+
+    x: float
+    y: float
+    z: Optional[float] = None
+    rotation: List[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    sku: str = ""
+    name: str = ""
+
+
 class SelectionSnapshot(BaseModel):
-    """选灯快照。后续 STF、落灯、报告都引这一组，不各自查库。"""
+    """选灯快照。后续 STF、落灯、报告都引这一组，不各自查库。
+
+    ``layout_source`` 只允许两种值：
+    - ``algorithm``：算法算出的【建议灯位】；
+    - ``external``：外部给定的灯位，``placements`` 必须与 ``items`` 总盏数一致，
+      坐标/旋转/型号原样进 STF，算法建议可被覆盖。
+    """
 
     items: List[SelectionItem] = Field(default_factory=list)
+    layout_source: Literal["algorithm", "external"] = "algorithm"
+    placements: List[SelectionPlacement] = Field(default_factory=list)
     basis: str = ""
     created_at: datetime = Field(default_factory=_now)
 
     @property
     def total_count(self) -> int:
         return sum(item.count for item in self.items)
+
+    def validate_layout(self) -> None:
+        """校验 algorithm/external 两种来源的灯位契约。"""
+        if self.layout_source == "external":
+            if not self.placements:
+                raise ValueError("外部给定灯位必须提供 placements：至少一个坐标")
+            if len(self.placements) != self.total_count:
+                raise ValueError(
+                    f"给定灯位数量与选灯总盏数不一致："
+                    f"placements={len(self.placements)}，items={self.total_count}")
+            for i, p in enumerate(self.placements, start=1):
+                if len(p.rotation) != 3:
+                    raise ValueError(f"第 {i} 个灯位的 rotation 必须是 3 个数：{p.rotation}")
+        elif self.placements:
+            raise ValueError("layout_source=algorithm 时不应带 placements；"
+                             "外部灯位请显式传 layout_source=external")
 
     def to_dict(self) -> Dict[str, Any]:
         return self.model_dump(mode="json")
@@ -665,6 +700,7 @@ __all__ = [
     "STALE_REASONS",
     "STALE_SCOPE",
     "SelectionItem",
+    "SelectionPlacement",
     "SelectionSnapshot",
     "TERMINAL_STATUSES",
     "WorkflowStage",

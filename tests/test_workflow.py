@@ -19,6 +19,9 @@ from optiflow.run_manifest import (
     ManifestStore,
     QuantityMismatch,
     RunManifest,
+    SelectionItem,
+    SelectionPlacement,
+    SelectionSnapshot,
     WorkflowStage,
 )
 from optiflow.service import PlatformService, build_default_registry
@@ -247,3 +250,24 @@ def test_sync_failed_marks_run_failed_with_reason(tmp_path) -> None:
     })
     assert snap["status"] == "failed"
     assert "QuantityMismatch" in (snap["error"] or "")
+
+
+def test_select_external_placements_is_persisted(tmp_path) -> None:
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {"target_lux": 300.0})
+    snap = SelectionSnapshot(
+        items=[SelectionItem(count=2, sku="X", name="给定灯")],
+        layout_source="external",
+        placements=[
+            SelectionPlacement(x=1.0, y=2.0, rotation=[0, 0, 0]),
+            SelectionPlacement(x=3.0, y=4.0, rotation=[0, 0, 90]),
+        ],
+        basis="外部给定灯位",
+    )
+    out = service.workflow.select(run_id, snap)
+    assert out["stage"] == "selected"
+    assert out["selection"]["layout_source"] == "external"
+    assert len(out["selection"]["placements"]) == 2
+    assert out["selection"]["placements"][1]["rotation"] == [0.0, 0.0, 90.0]
