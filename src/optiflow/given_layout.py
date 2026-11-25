@@ -16,6 +16,7 @@ from .geometry import point_in_polygon, polygon_area
 from .ir import Fixture, Point, TaskSpec
 from .run_manifest import SelectionSnapshot
 from .u0_calibration import DIALux_U0_CALIBRATION
+from .unified_illuminance import unify_illuminance
 from .illuminance_calibration import DIALux_ILLUMINANCE_CALIBRATION
 
 
@@ -107,6 +108,7 @@ def evaluate_given_layout(task: TaskSpec, fixtures: Sequence[Fixture], *,
     mf = float(maintenance_factor if maintenance_factor is not None
                else task.extra.get("maintenance_factor", 0.80))
     predicted = average_illuminance(len(inside), flux, uf, area, mf)
+    unified = unify_illuminance(report, predicted, mf)
 
     power_per = None
     for f in inside:
@@ -126,11 +128,14 @@ def evaluate_given_layout(task: TaskSpec, fixtures: Sequence[Fixture], *,
         "rotations": [(f.properties.get("rot_x", 0.0),
                        f.properties.get("rot_y", 0.0),
                        f.properties.get("rot_z", 0.0)) for f in inside],
-        "u0": report.u0,
-        "illuminance_min": report.e_min,
-        "illuminance_max": report.e_max,
-        "illuminance_avg": predicted,
+        "u0": unified.u0,
+        "illuminance_min": unified.e_min,
+        "illuminance_max": unified.e_max,
+        "illuminance_avg": unified.e_avg,
         "illuminance_direct_avg": report.e_avg,
+        # 直射原始值单独留档；不要把 e_min_direct 当同口径结果。
+        "u0_direct": report.u0,
+        "illuminance_min_direct": report.e_min,
         "room_index": k,
         "utilization_factor": uf,
         "maintenance_factor": mf,
