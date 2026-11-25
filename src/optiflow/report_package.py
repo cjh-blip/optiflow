@@ -220,8 +220,12 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
                 "actual": room.power_density,
                 "current_limit": room.lpd_current_limit,
                 "target_limit": room.lpd_target_limit,
-                "compliant": room.lpd_compliant,
-                "meets_target": room.lpd_meets_target,
+                # 不给合规布尔：原始比较保留在 estimated_* 字段里，
+                # 结论固定 not_conclusive，避免把估算当合规。
+                "compliant": None,
+                "estimated_comparison": room.lpd_compliant,
+                "meets_target": None,
+                "estimated_target_comparison": room.lpd_meets_target,
                 "basis": room.lpd_basis,
                 # 照度链路还有未定偏差，LPD 只是算法口径，不能当结论。
                 "value_source": "estimated",
