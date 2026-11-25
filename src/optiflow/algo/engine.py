@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..ir import Fixture, Metric, Point, TaskSpec
 from ..geometry import point_in_polygon
 from ..u0_calibration import calibration_assumption, calibration_metric_status
+from ..unified_illuminance import UnifiedIlluminance, unify_illuminance
 from ..illuminance_calibration import (
     calibration_assumption as illuminance_calibration_assumption,
     calibration_metric_status as illuminance_calibration_metric_status,
@@ -166,10 +167,36 @@ class RoomPlan:
     #: 每个指标的状态：computed / not_computed / not_specified / not_in_standard。
     #: **没算不等于算了且合格**，报告里必须长得不一样。
     metric_status: Dict[str, str] = field(default_factory=dict)
+    #: 口径统一后的 E_avg/E_min/E_max/U0；旧的 uniformity 仍保留作直射审计。
+    unified_illuminance: Optional[UnifiedIlluminance] = None
+
+    @property
+    def e_avg(self) -> float:
+        if self.unified_illuminance is not None:
+            return self.unified_illuminance.e_avg
+        return self.predicted_avg_lumen
+
+    @property
+    def e_min(self) -> float:
+        if self.unified_illuminance is not None:
+            return self.unified_illuminance.e_min
+        return self.uniformity.e_min
+
+    @property
+    def e_max(self) -> float:
+        if self.unified_illuminance is not None:
+            return self.unified_illuminance.e_max
+        return self.uniformity.e_max
+
+    @property
+    def u0(self) -> float:
+        if self.unified_illuminance is not None:
+            return self.unified_illuminance.u0
+        return self.uniformity.u0
 
     @property
     def uniformity_ok(self) -> bool:
-        return self.uniformity.u0 >= self.u0_required - 1e-9
+        return self.u0 >= self.u0_required - 1e-9
 
     @property
     def direct_fraction(self) -> float:
@@ -196,7 +223,7 @@ class LayoutPlan:
 
     @property
     def meets_illuminance(self) -> bool:
-        return all(r.predicted_avg_lumen >= r.target_lux - 1e-6 for r in self.rooms)
+        return all(r.e_avg >= r.target_lux - 1e-6 for r in self.rooms)
 
     @property
     def meets_uniformity(self) -> bool:
@@ -491,14 +518,37 @@ def plan_layout(task: TaskSpec, *,
                     count = candidate
                     break
 
-        if report.u0 < room_u0 - 1e-9:
+        # _evaluate_count 已把房间轮廓外的位置剔掉（凹角/缺口），这里只用它算出的位置。
+        inside_positions = list(layout.positions)
+        if supplement is not None:
+            if layout.count >= supplement["nominal_count"]:
+                room_warnings.append(
+                    f"房间轮廓筛掉了 {supplement['nominal_count'] - supplement['actual_before']} 盏，"
+                    f"已按比例加灯补回（名义 {supplement['nominal_count']}→"
+                    f"{supplement['nominal_after']} 盏，{supplement['rounds']} 轮，"
+                    f"实布 {supplement['actual_before']}→{layout.count} 盏）"
+                )
+            else:
+                room_warnings.append(
+                    f"该轮廓下补不足：名义要 {supplement['nominal_count']} 盏，补 "
+                    f"{supplement['rounds']} 轮后实布最多 {layout.count} 盏"
+                    f"（轮廓把 {supplement['nominal_count'] - supplement['actual_before']} 盏"
+                    f"筛在外面，加灯也补不回来）；照度仍低于目标，需要更窄配光的灯具"
+                    f"或改布灯方式"
+                )
+        actual_count = len(inside_positions)
+
+        predicted_initial = average_illuminance(actual_count, flux_per_fixture, uf, area, 1.0)
+        predicted_lumen = average_illuminance(actual_count, flux_per_fixture, uf, area, maintenance)
+        unified = unify_illuminance(report, predicted_lumen, maintenance)
+        if unified.u0 < room_u0 - 1e-9:
             bump_note = ""
             if local_bump:
                 bump_note = (
                     f"；另把 {local_bump['from']} 盏补到 {local_bump['to']} 盏补满网格，"
                     f"U0 {local_bump['base_u0']:.2f}→{local_bump['u0']:.2f}")
             room_warnings.append(
-                f"算法口径下均匀度 U0={report.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
+                f"算法口径下均匀度 U0={unified.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
                 f"边缘间距推到 {edge_factor:.2f} 仍不达标{bump_note}。先查布点：当前 "
                 f"{layout.nx}×{layout.ny} 网格实际 {layout.count} 盏，盏数落在网格缺口上会显著"
                 f"拉低 U0；不能据此判定设计不达标；配光是否有责，要等实测 IES"
@@ -525,28 +575,6 @@ def plan_layout(task: TaskSpec, *,
                 f"边缘灯更贴墙，注意与窗帘盒/墙面的安装冲突"
             )
 
-        # _evaluate_count 已把房间轮廓外的位置剔掉（凹角/缺口），这里只用它算出的位置。
-        inside_positions = list(layout.positions)
-        if supplement is not None:
-            if layout.count >= supplement["nominal_count"]:
-                room_warnings.append(
-                    f"房间轮廓筛掉了 {supplement['nominal_count'] - supplement['actual_before']} 盏，"
-                    f"已按比例加灯补回（名义 {supplement['nominal_count']}→"
-                    f"{supplement['nominal_after']} 盏，{supplement['rounds']} 轮，"
-                    f"实布 {supplement['actual_before']}→{layout.count} 盏）"
-                )
-            else:
-                room_warnings.append(
-                    f"该轮廓下补不足：名义要 {supplement['nominal_count']} 盏，补 "
-                    f"{supplement['rounds']} 轮后实布最多 {layout.count} 盏"
-                    f"（轮廓把 {supplement['nominal_count'] - supplement['actual_before']} 盏"
-                    f"筛在外面，加灯也补不回来）；照度仍低于目标，需要更窄配光的灯具"
-                    f"或改布灯方式"
-                )
-        actual_count = len(inside_positions)
-
-        predicted_initial = average_illuminance(actual_count, flux_per_fixture, uf, area, 1.0)
-        predicted_lumen = average_illuminance(actual_count, flux_per_fixture, uf, area, maintenance)
         if predicted_initial > 0:
             direct_fraction = full.e_avg / predicted_initial
             if direct_fraction > 1.0 + 1e-3:
@@ -643,13 +671,13 @@ def plan_layout(task: TaskSpec, *,
                 "gap_pct": round(short_pct, 1),
                 "cause": cause, "action": action,
             })
-        if report.u0 < room_u0 - 1e-9:
+        if unified.u0 < room_u0 - 1e-9:
             shortfalls.append({
                 "metric": "uniformity_u0", "label": "均匀度 U0",
-                "actual": round(report.u0, 3), "target": round(room_u0, 2),
+                "actual": round(unified.u0, 3), "target": round(room_u0, 2),
                 "unit": "", "direction": "under", "severity": "below_target",
-                "gap": round(report.u0 - room_u0, 3),
-                "gap_pct": round((room_u0 - report.u0) / room_u0 * 100.0, 1),
+                "gap": round(unified.u0 - room_u0, 3),
+                "gap_pct": round((room_u0 - unified.u0) / room_u0 * 100.0, 1),
                 "cause": (
                     f"算法口径下不达标：当前 {layout.nx}×{layout.ny} 网格实际布 {layout.count} 盏"
                     f"（名义 {nominal_count} 盏），边缘间距 {edge_factor:.2f} 个格距；"
@@ -739,6 +767,7 @@ def plan_layout(task: TaskSpec, *,
             # 这里报的是**流明法算出的原始名义值**，不是补灯后的名义值：
             # 补灯出来的那些盏是为了抵消轮廓筛选，不改变「这个房间按面积本该多少盏」。
             lumen_method_count=nominal_count, layout=layout, uniformity=report, full_report=full,
+            unified_illuminance=unified,
             edge_factor=edge_factor,
             predicted_avg_lumen=predicted_lumen, predicted_avg_initial=predicted_initial,
             flux_per_fixture=flux_per_fixture, fixtures=fixtures,
@@ -786,6 +815,10 @@ def plan_layout(task: TaskSpec, *,
         "illuminance_avg 是含二次反射的设计值（乘了维护系数）；"
         "illuminance_direct_avg 是仅直射、初始光通量的值，两者口径不同，不可直接相减"
     )
+    assumptions.append(
+        "照度口径：E_avg/E_min/E_max/U0 已统一为逐点直射网格×MF，再加均匀反射近似；"
+        "反射量用 UF 总平均锚定，不是物理辐射度解。direct_avg 仍保留作审计，不参与主口径。U0 严格等于 E_min/E_avg"
+    )
     assumptions.append(f"均匀度按 {spacing} m 网格、距墙 {margin} m 边距采样")
     assumptions.append(calibration_assumption())
     assumptions.append(illuminance_calibration_assumption())
@@ -803,12 +836,13 @@ def plan_layout(task: TaskSpec, *,
 
     total_area = sum(r.area for r in rooms)
     total_fixtures = sum(r.layout.count for r in rooms)
-    design_avg = sum(r.predicted_avg_lumen * r.area for r in rooms) / total_area
+    design_avg = sum(r.e_avg * r.area for r in rooms) / total_area
     direct_avg = sum(r.full_report.e_avg * r.area for r in rooms) / total_area
-    worst_u0 = min(r.uniformity.u0 for r in rooms)
-    worst_u1 = min(r.uniformity.u1 for r in rooms)
-    e_min = min(r.uniformity.e_min for r in rooms)
-    e_max = max(r.uniformity.e_max for r in rooms)
+    worst_u0 = min(r.u0 for r in rooms)
+    worst_u1 = min((r.unified_illuminance.u1 if r.unified_illuminance else r.uniformity.u1)
+                   for r in rooms)
+    e_min = min(r.e_min for r in rooms)
+    e_max = max(r.e_max for r in rooms)
 
     if design_avg < room_target:
         all_warnings.append(
@@ -820,17 +854,18 @@ def plan_layout(task: TaskSpec, *,
         Metric(name="fixture_count", value=float(total_fixtures), unit="盏"),
         Metric(name="rooms", value=float(len(rooms)), unit="间"),
         Metric(name="area", value=round(total_area, 2), unit="m2"),
+        # UI 首屏要同时看到同一路径的 E_avg / E_min / U0；direct_avg 放到后面作审计。
         Metric(name="illuminance_avg", value=round(design_avg, 1), unit="lx", target=room_target),
-        Metric(name="illuminance_direct_avg", value=round(direct_avg, 1), unit="lx"),
         Metric(name="illuminance_min", value=round(e_min, 1), unit="lx"),
-        Metric(name="illuminance_max", value=round(e_max, 1), unit="lx"),
         Metric(name="uniformity_u0", value=round(worst_u0, 3), unit="", target=room_u0),
+        Metric(name="illuminance_direct_avg", value=round(direct_avg, 1), unit="lx"),
+        Metric(name="illuminance_max", value=round(e_max, 1), unit="lx"),
         Metric(name="uniformity_u1", value=round(worst_u1, 3), unit=""),
         Metric(name="room_index", value=round(rooms[0].room_index, 3), unit=""),
         Metric(name="utilization_factor", value=round(rooms[0].utilization_factor, 3), unit=""),
         Metric(name="uniformity_ok", value=1.0 if all(r.uniformity_ok for r in rooms) else 0.0, unit=""),
         Metric(name="compliant", value=1.0 if all(
-            r.uniformity_ok and r.predicted_avg_lumen >= r.target_lux for r in rooms) else 0.0, unit=""),
+            r.uniformity_ok and r.e_avg >= r.target_lux for r in rooms) else 0.0, unit=""),
     ]
     # LPD 是上限类指标，不能塞进 metric_targets_met（那里 target 一律当“下限”）。
     # 这里只报「最差的一间房」的实测值与对应现行值；有无判据由 check 决定。

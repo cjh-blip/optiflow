@@ -91,6 +91,7 @@ def test_given_layout_evaluation_is_deterministic() -> None:
     second = evaluate_given_layout(task, fixtures)
     assert first == second
     assert first["fixture_count"] == 30
+    assert first["u0"] == pytest.approx(first["illuminance_min"] / first["illuminance_avg"])
     assert first["u0"] > 0
     assert first["power_density"] > 0
     assert len(first["positions"]) == 30

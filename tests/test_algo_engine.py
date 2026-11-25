@@ -150,7 +150,7 @@ def test_multi_room_plan_sums_area_and_reports_worst_uniformity():
     assert plan.metric("rooms") == 2.0
     # metric 里的面积保留两位小数（给人看的数），容差按 0.01 取
     assert plan.metric("area") == pytest.approx(9.57 * 12.97 + 6.0 * 5.0, abs=0.01)
-    worst = min(r.uniformity.u0 for r in plan.rooms)
+    worst = min(r.u0 for r in plan.rooms)
     assert plan.metric("uniformity_u0") == pytest.approx(worst, abs=1e-3)
 
 
@@ -233,3 +233,11 @@ def test_concave_room_tops_up_fixtures_dropped_by_outline():
         )
 
 
+
+
+def test_unified_illuminance_is_self_consistent():
+    plan = plan_layout(_task())
+    room = plan.rooms[0]
+    assert room.u0 == pytest.approx(room.e_min / room.e_avg, abs=1e-12)
+    assert plan.metric("uniformity_u0") == pytest.approx(room.u0, abs=1e-3)
+    assert room.e_avg == pytest.approx(room.predicted_avg_lumen, abs=1e-6)

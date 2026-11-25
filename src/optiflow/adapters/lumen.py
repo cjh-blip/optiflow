@@ -127,9 +127,9 @@ class LumenPlannerAdapter:
                     "edge_factor": r.edge_factor,
                     "room_index": r.room_index,
                     "utilization_factor": r.utilization_factor,
-                    "u0": r.uniformity.u0,
+                    "u0": r.u0,
                     "u0_required": r.u0_required,
-                    "illuminance_avg": r.predicted_avg_lumen,
+                    "illuminance_avg": r.e_avg,
                 } for r in plan.rooms],
             }, ensure_ascii=False, indent=2), encoding="utf-8")
             if self.duration:

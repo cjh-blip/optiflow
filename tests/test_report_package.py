@@ -67,6 +67,7 @@ def test_room_shape_has_every_contracted_field():
         assert key in room["lpd"], f"缺 lpd 子字段 {key}"
     assert room["lpd"]["value_source"] == "estimated"
     assert room["lpd"]["conclusion"] == "not_conclusive"
+    assert room["u0"] == pytest.approx(room["e_min"] / room["e_avg"], abs=1e-3)
 
 
 # ---------------------------------------------------------------- 追溯

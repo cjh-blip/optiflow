@@ -167,7 +167,7 @@ def _verdict(room: RoomPlan) -> Dict[str, Any]:
         compulsory_state = "pass"
 
     evaluated: Dict[str, bool] = {
-        "illuminance_avg": room.predicted_avg_lumen >= room.target_lux - 1e-6,
+        "illuminance_avg": room.e_avg >= room.target_lux - 1e-6,
         "uniformity_u0": room.uniformity_ok,
     }
     # LPD 不是「漏算」，而是「结论未定」：照度链路校准前不进入 evaluated。
@@ -209,10 +209,12 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
             "target_basis": room.target_basis,
             # 这是算法预估值，不是 DIALux 实算。实算只认 manifest 里的
             # dialux_report 产物；字段名不许再叫 actual_lux。
-            "estimated_lux": round(room.predicted_avg_lumen, 1),
+            "estimated_lux": round(room.e_avg, 1),
+            "e_avg": round(room.e_avg, 1),
+            "e_min": round(room.e_min, 1),
             "value_source": "estimated",
-            "illuminance_ok": room.predicted_avg_lumen >= room.target_lux - 1e-6,
-            "u0": round(room.uniformity.u0, 3),
+            "illuminance_ok": room.e_avg >= room.target_lux - 1e-6,
+            "u0": round(room.u0, 3),
             "u0_required": room.u0_required,
             "u0_basis": room.u0_basis,
             "u0_ok": room.uniformity_ok,

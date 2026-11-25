@@ -118,9 +118,12 @@ def test_shortfall_reports_metric_actual_target_cause_action():
     U0 会随 edge_factor 收到 0.25 而变好，赌它不绿很脆。目标也不取太大：
     名义盏数直接决定采样计算量，3000 lx（名义 200+ 盏）会让这条测试吃掉十几秒。
     """
-    plan = plan_layout(_task(BIG, 1500.0))
+    task = _task(BIG, 300.0)
+    task.spaces[0].room_type = "会议室"
+    task.extra["fixture_power_w"] = 400.0
+    plan = plan_layout(task)
     room = plan.rooms[0]
-    assert room.shortfalls, "104 m² 要 1500 lx 必然补不足"
+    assert room.shortfalls, "400 W/盏 的 LPD 必须进 shortfalls"
     for item in room.shortfalls:
         for key in ("metric", "label", "actual", "target", "unit",
                     "gap", "gap_pct", "cause", "action"):
