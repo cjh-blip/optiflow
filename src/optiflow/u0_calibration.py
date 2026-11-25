@@ -29,16 +29,15 @@ DIALux_U0_CALIBRATION: Dict[str, Any] = {
         "单例校准，不是修正系数；算法 U0 仍为逐点法仅直射、朗伯近似。"
         "不能据此把 U0 不达标写成设计不达标，也不能外推到 208 的 17 点异形房。"
     ),
-    # 补充交叉核对（不是主校准）：208 同坐标 28 灯位，DIALux 实算 U0 0.38。
-    # U0 是比值，不随光通量变；同一组坐标下算法 0.4403，仍高于 DIALux。
+    # 208 参考值待定：856/0.38 是 09-10 旧读数，当前 825/0.40；
+    # 只用 36 盏单点做校准，208 仅留 pending 记录，不进入 assumptions。
     "cross_check_208_28": {
-        "case": "208 aligned_luminaire_coordinates 28 灯位",
+        "status": "pending",
+        "case": "208 aligned_luminaire_coordinates 28 灯位（混合 16 NVC 6429 + 12 Opple 3500）",
         "work_plane_m": 0.75,
-        "algorithm_u0": 0.4403,
-        "dialux_u0": 0.38,
-        "algorithm_minus_dialux": 0.0603,
-        "source": "交付_报告规范_20261011.md:61（856 lx / U0 0.38，28 灯 / 0.75 m）",
-        "note": "同一 208 房型与坐标；算法仍高于 DIALux，不是偏低。"
+        "algorithm_u0": 0.4631,
+        "dialux_u0": {"856_old": 0.38, "825_current": 0.40},
+        "note": "856/825 差 31 lx，参考值 bidirectional pending；只留档，不参与校准。"
     },
 }
 
@@ -49,7 +48,6 @@ def calibration_assumption() -> str:
         "U0 口径校准（单例）：同一组 36 盏 OPPLE 坐标（9.57×12.97×3.0 m，"
         "工作面 0.85 m）算法 U0=0.6836，DIALux 实算 0.68，偏差 +0.0036；"
         "U0 不达标只能写「算法口径下不达标」，不能写「设计不达标」。"
-        "补充 208 同坐标 28 灯位：算法 0.4403 vs DIALux 0.38，偏差 +0.0603。"
         "单例不外推，208 异形房仍需 DIALux 实算"
     )
 

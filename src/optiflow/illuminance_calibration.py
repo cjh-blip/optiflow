@@ -62,6 +62,15 @@ def calibration_assumption() -> str:
     )
 
 
+def k_scaling_assumption() -> str:
+    """K 越大缺口的预期区间，未验证；用于大空间预警。"""
+    return (
+        "照度缺口预期随房间指数 K 增大：当前两点 K=1.55 约 8.5%~11.8%、"
+        "K=2.56 约 15.4%；K=3~4 的大空间（展厅/厂房）预期缺口可能 20%~25%，"
+        "这是未验证的预期，需第三个 K≥3 的校准点确认，不能据此直接改 UF 表"
+    )
+
+
 def calibration_metric_status() -> str:
     """给 RoomPlan.metric_status 的短状态；与 U0 的状态分开。"""
     return "single_case:-15.4%"
@@ -71,4 +80,5 @@ __all__ = [
     "DIALux_ILLUMINANCE_CALIBRATION",
     "calibration_assumption",
     "calibration_metric_status",
+    "k_scaling_assumption",
 ]
