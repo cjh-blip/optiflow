@@ -49,7 +49,6 @@ DEFAULT_U0_REQUIRED = 0.60
 MAX_FIXTURE_MULTIPLIER = 2.5
 
 #: 自动搜索的最大评估次数（每次评估都要重算整个采样网格，不设上限会卡）
-MAX_UNIFORMITY_SEARCH_STEPS = 24
 
 #: 边缘间距的候选值（从常规的 0.5 逐级推向墙）。
 #: 这是改善 U0 最有效的旋钮——实测 31 盏灯：0.5→U0 0.52，0.25→U0 0.69，
@@ -399,6 +398,20 @@ def plan_layout(task: TaskSpec, *,
         # 2026-11-24 用 208 真图（17 点轮廓、层高 2.8、目标 500、MF 0.80）复测：
         # 补灯后 524.8 lx，但 U0 0.501 / LPD 8.91 仍不达标；406.7 不再代表当前默认结果。
         nominal_count = count
+        # 局部补一格：nx×ny 只差一盏时，补满短排的 U0 常常跳变（实测 23→24：
+        # 0.4597→0.5551）。这不是「补灯」，是排布层把网格补满；名义盏数不变。
+        local_bump: Optional[Dict[str, Any]] = None
+        if layout.count == count and layout.nx * layout.ny == count + 1:
+            plus_layout, plus_report, plus_full, plus_edge = best_at(count + 1)
+            if plus_layout.count == count + 1 and plus_report.u0 > report.u0 + 1e-9:
+                local_bump = {
+                    "from": count, "to": count + 1,
+                    "base_u0": report.u0, "u0": plus_report.u0,
+                    "edge_factor": plus_edge,
+                }
+                layout, report, full, edge_factor = (
+                    plus_layout, plus_report, plus_full, plus_edge)
+                count += 1
         supplement: Optional[Dict[str, Any]] = None
         dropped_ratio = 1.0 - (layout.count / nominal_count if nominal_count else 1.0)
         if layout.count < nominal_count and dropped_ratio > SUPPLEMENT_DROP_THRESHOLD:
@@ -446,12 +459,15 @@ def plan_layout(task: TaskSpec, *,
         if solve_uniformity and report.u0 < room_u0 - 1e-9:
             base_count, base_u0 = count, report.u0
             ceil_count = int(count * MAX_FIXTURE_MULTIPLIER)
-            step = max(1, count // 8)
-            tried = 0
-            candidate = count
-            while tried < MAX_UNIFORMITY_SEARCH_STEPS and candidate < ceil_count:
-                candidate = min(candidate + step, ceil_count)
-                tried += 1
+            # 只做 ±1 局部搜索：23→24 的 U0 跳变（0.4597→0.5551）不能再被
+            # count//8=2 跳过；但把 4 m 房间整段 1..2.5 倍逐盏算，会把一次规划
+            # 拖到几分钟。邻盏是必须看的，远处不再用粗步长扫。
+            candidates = [count + 1, count - 1]
+            seen: set[int] = set()
+            for candidate in candidates:
+                if candidate in seen or candidate <= 0 or candidate > ceil_count:
+                    continue
+                seen.add(candidate)
                 c_layout, c_report, c_full, c_ef = best_at(candidate)
                 if c_report.u0 >= room_u0 - 1e-9:
                     relayout = {
@@ -468,11 +484,16 @@ def plan_layout(task: TaskSpec, *,
                     break
 
         if report.u0 < room_u0 - 1e-9:
+            bump_note = ""
+            if local_bump:
+                bump_note = (
+                    f"；另把 {local_bump['from']} 盏补到 {local_bump['to']} 盏补满网格，"
+                    f"U0 {local_bump['base_u0']:.2f}→{local_bump['u0']:.2f}")
             room_warnings.append(
                 f"均匀度 U0={report.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
-                f"边缘间距推到 {edge_factor:.2f} 仍不达标。先查布点：当前 {layout.nx}×{layout.ny} "
-                f"网格实际 {layout.count} 盏，盏数落在网格缺口上会显著拉低 U0；"
-                f"配光是否有责，要等实测 IES，不能先归因于灯不够宽"
+                f"边缘间距推到 {edge_factor:.2f} 仍不达标{bump_note}。先查布点：当前 "
+                f"{layout.nx}×{layout.ny} 网格实际 {layout.count} 盏，盏数落在网格缺口上会显著"
+                f"拉低 U0；配光是否有责，要等实测 IES，不能先归因于灯不够宽"
             )
         elif relayout is not None:
             over = relayout["illuminance_avg"] / room_target - 1.0
