@@ -332,3 +332,76 @@ def test_other_artifact_does_not_unlock_delivery(tmp_path) -> None:
     with pytest.raises(ValueError, match="dialux_report"):
         manifest.advance(WorkflowStage.DELIVERED)
     assert not manifest.has_source("dialux_report")
+
+
+# ---------------------------------------------------------------- 最终 .evo 同源
+
+def _ready_with_selection(tmp_path):
+    """跑到 selected，供实算/交付用例复用。"""
+    manifest = _manifest()
+    manifest.mark_running()
+    manifest.advance(WorkflowStage.PARSED)
+    manifest.advance(WorkflowStage.CONFIRMED)
+    manifest.select(_selection(4))
+    return manifest
+
+
+def test_record_real_results_registers_evo_and_report(tmp_path) -> None:
+    """最终 .evo 与实算 PDF 都要登记：证明报告里的数来自这张图。"""
+    manifest = _ready_with_selection(tmp_path)
+    report = _add_file(tmp_path, "dialux.pdf")
+    evo = _add_file(tmp_path, "final.evo")
+
+    manifest.record_real_results(
+        actual_count=4, metrics={"illuminance_avg": 714.0},
+        report_path=report, evo_path=evo)
+
+    assert manifest.has_source("dialux_report")
+    assert manifest.has_source("dialux_project")
+    assert manifest.artifact("dialux_evo") is not None
+    assert manifest.details["real_results"]["evo_recorded"] is True
+    manifest.deliver()
+    assert manifest.stage is WorkflowStage.DELIVERED
+
+
+def test_deliver_refused_when_evo_is_stale(tmp_path) -> None:
+    """旧工程 + 新报表不能一起交付：两者都非 stale 才允许。"""
+    manifest = _ready_with_selection(tmp_path)
+    manifest.record_real_results(
+        actual_count=4,
+        report_path=_add_file(tmp_path, "dialux.pdf"),
+        evo_path=_add_file(tmp_path, "final.evo"))
+
+    manifest.artifact("dialux_evo").stale = True
+    with pytest.raises(ValueError, match="不同源"):
+        manifest.deliver()
+
+
+def test_stale_luminaire_marks_evo_stale_too(tmp_path) -> None:
+    """换灯后最终工程也失效：它承载的是旧灯具。
+
+    换灯同时让选灯快照 stale，deliver 会先被选灯那道闸拦住；
+    这里断言两道闸都在——evo 被标 stale，且交付确实被拒。
+    """
+    manifest = _ready_with_selection(tmp_path)
+    manifest.record_real_results(
+        actual_count=4,
+        report_path=_add_file(tmp_path, "dialux.pdf"),
+        evo_path=_add_file(tmp_path, "final.evo"))
+
+    touched = manifest.mark_stale("luminaire_changed")
+    assert "dialux_evo" in touched
+    assert manifest.artifact("dialux_evo").stale is True
+    assert manifest.selection_stale is True
+    with pytest.raises(ValueError):
+        manifest.deliver()
+
+
+def test_report_only_delivery_still_allowed(tmp_path) -> None:
+    """只回读报表、没留工程时不该被这条新规卡死（如实降级而非硬拦）。"""
+    manifest = _ready_with_selection(tmp_path)
+    manifest.record_real_results(
+        actual_count=4, report_path=_add_file(tmp_path, "dialux.pdf"))
+    manifest.deliver()
+    assert manifest.stage is WorkflowStage.DELIVERED
+    assert manifest.artifact("dialux_evo") is None

@@ -131,16 +131,19 @@ _STAGE_INDEX = {stage: index for index, stage in enumerate(STAGE_ORDER)}
 
 #: 产物来源。预估与实算必须分开，报告与交付不能互相冒充。
 ArtifactSource = Literal[
-    "input", "estimated", "dialux_report", "report", "delivery", "other",
+    "input", "estimated", "dialux_report", "dialux_project", "report", "delivery", "other",
 ]
 
 #: stale 触发面：改什么，哪些来源的产物失效。
 #: 旧产物保留但标 stale；delivered 一律撤（见 RunManifest.mark_stale）。
 STALE_SCOPE: Dict[str, frozenset[str]] = {
-    "input_changed": frozenset({"input", "estimated", "dialux_report", "report", "delivery"}),
-    "confirmation_changed": frozenset({"estimated", "dialux_report", "report", "delivery"}),
+    "input_changed": frozenset({"input", "estimated", "dialux_report", "dialux_project",
+                                "report", "delivery"}),
+    "confirmation_changed": frozenset({"estimated", "dialux_report", "dialux_project",
+                                      "report", "delivery"}),
     "criteria_changed": frozenset({"estimated", "report", "delivery"}),
-    "luminaire_changed": frozenset({"estimated", "dialux_report", "report", "delivery"}),
+    "luminaire_changed": frozenset({"estimated", "dialux_report", "dialux_project",
+                                   "report", "delivery"}),
 }
 STALE_REASONS = tuple(STALE_SCOPE)
 
@@ -446,11 +449,31 @@ class RunManifest(BaseModel):
             raise ValueError(
                 "delivered 只能由 dialux_report 触发：没有非 stale 的 DIALux 实算产物")
 
+    def _require_evo_pairs_with_report(self) -> None:
+        """最终 .evo 与实算 PDF 必须同属一次运行。
+
+        只登记了 PDF 而没登记 .evo 不算错（有些流程只回读报表），
+        但**两个都在**时必须都非 stale——否则就是把「旧工程的坐标」
+        配上「新报表的数字」，报告里每个数都对不上那张图。
+        """
+        report = self.artifact("dialux_report")
+        project = self.artifact("dialux_evo")
+        if report is None or project is None:
+            return
+        stale = [r.key for r in (report, project) if r.stale]
+        if stale:
+            raise ValueError(
+                f"最终工程与实算报表不同源：{stale} 已 stale，不能一起交付")
+
     def record_real_results(self, *, actual_count: int,
                             metrics: Optional[Dict[str, Any]] = None,
                             report_path: str | Path | None = None,
+                            evo_path: str | Path | None = None,
                             note: str = "") -> Optional[ArtifactRef]:
         """记录 DIALux 实算结果。数量与选灯快照不一致时必须失败。
+
+        ``evo_path`` 是这次运行的**最终**工程（所有灯具/家具/计算改完之后另存的那份）。
+        它和 ``report_path`` 一起登记，才能证明「报告里的数字来自这张图」。
 
         失败时只留 receipt 与事件，不登记 report/delivery 产物，也不推进到
         real_results 之后的任何阶段。这样报告与交付在结构上就拿不到「假的实测」。
@@ -478,10 +501,15 @@ class RunManifest(BaseModel):
             ref = self.add_artifact(
                 "dialux_report", report_path, source="dialux_report",
                 step="real_results")
+        if evo_path is not None:
+            self.add_artifact(
+                "dialux_evo", evo_path, source="dialux_project",
+                step="real_results")
         self.details["real_results"] = {
             "actual_count": actual,
             "metrics": dict(metrics or {}),
             "note": note,
+            "evo_recorded": evo_path is not None,
         }
         if _STAGE_INDEX[self.stage] < _STAGE_INDEX[WorkflowStage.REAL_RESULTS]:
             self.advance(WorkflowStage.REAL_RESULTS, "DIALux 实算结果回读")
@@ -495,6 +523,7 @@ class RunManifest(BaseModel):
         if self.stage is WorkflowStage.DELIVERED:
             return
         self._require_real_evidence()
+        self._require_evo_pairs_with_report()
         if _STAGE_INDEX[self.stage] < _STAGE_INDEX[WorkflowStage.REAL_RESULTS]:
             raise ValueError("还没有实算结果，不能交付")
         self.advance(WorkflowStage.DELIVERED, note or "交付")

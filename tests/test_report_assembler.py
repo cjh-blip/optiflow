@@ -441,3 +441,35 @@ def test_standard_block_omits_section_without_clause() -> None:
               "unit": "lx", "standard": "GB/T 50034-2024", "table": "表 5.3.2"}]
     text = _standard_block(_criteria_index({"scenes": {"m": {"criteria": rules}}}), None)
     assert "### 依据原文" not in text
+
+
+# ---------------------------------------------------------------- 预测 vs 实测
+
+def test_prediction_package_is_labelled_not_measured() -> None:
+    """预测包必须写成「预估值」，不能挂在「实测值」表头下。
+
+    这是 2026-11 评审最致命的一类错：report_package v2 的 estimated_lux
+    形状与实算包像，不设闸就会被当成 DIALux 实测值读出去。
+    """
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["value_source"] = "estimated"
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "预估值" in text
+    assert "| 指标 | 实测值 |" not in text
+    assert "算法预估" in text
+    assert "不能作为验收或合规依据" in text
+
+
+def test_real_package_keeps_measured_header() -> None:
+    """实算包不能被这道闸误伤：表头仍是「实测值」。"""
+    text = assemble_report(copy.deepcopy(PACKAGE), criteria=CRITERIA)
+    assert "| 指标 | 实测值 |" in text
+    assert "预估值" not in text
+
+
+def test_room_level_value_source_also_triggers_prediction() -> None:
+    """标记落在房间级时同样要拦住（两种包形状都得认）。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["rooms"][0]["value_source"] = "estimated"
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "预估值" in text

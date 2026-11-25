@@ -307,3 +307,56 @@ def test_select_external_placements_is_persisted(tmp_path) -> None:
     assert out["selection"]["layout_source"] == "external"
     assert len(out["selection"]["placements"]) == 2
     assert out["selection"]["placements"][1]["rotation"] == [0.0, 0.0, 90.0]
+
+
+# ---------------------------------------------------------------- 自动确认竞态
+
+def test_auto_confirm_reuses_user_confirmation(tmp_path) -> None:
+    """用户先手工确认，自动流水线后到：复用那份快照，不覆盖、不 fail。
+
+    历史竞态：自动线程 confirm 抛「已确认过」→ 整个 run 被拉成 failed。
+    这里用平台层确定性复现：先 manual 确认，再 auto 确认。
+    """
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    user = service.workflow.confirm(run_id, {
+        "source": "user", "room_type": "会议室", "confirmation_mode": "manual"})
+    assert user["stage"] == "confirmed"
+    user_fp = user["confirmation_fingerprint"]
+
+    # 自动线程追上：payload 不同，但 allow_existing 让它复用用户那份
+    auto = service.workflow.confirm(run_id, {
+        "source": "api/run", "room_type": "会议室", "confirmation_mode": "auto",
+    }, allow_existing=True)
+
+    assert auto["status"] != "failed", auto.get("error")
+    assert auto["confirmation_fingerprint"] == user_fp, "自动确认覆盖了用户确认"
+    assert auto["confirmations"]["source"] == "user"
+    assert auto["confirmations"]["confirmation_mode"] == "manual"
+
+
+def test_auto_confirm_without_user_marks_auto(tmp_path) -> None:
+    """没人手工确认时，自动确认要如实标 manual→auto，并在快照里留痕。"""
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    snap = service.workflow.confirm(run_id, {
+        "source": "api/run", "confirmation_mode": "auto",
+        "note": "自动确认，未经人工核对",
+    }, allow_existing=True)
+    assert snap["stage"] == "confirmed"
+    assert snap["confirmations"]["confirmation_mode"] == "auto"
+
+
+def test_strict_confirm_still_rejects_changed_payload(tmp_path) -> None:
+    """不给 allow_existing 时，改确认内容仍必须拒绝（人工路径的严格语义）。"""
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+
+    service.workflow.confirm(run_id, {"source": "user", "confirmation_mode": "manual"})
+    with pytest.raises(ValueError, match="开新运行"):
+        service.workflow.confirm(run_id, {"source": "user", "rooms": {"r1": False}})
