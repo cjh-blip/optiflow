@@ -60,7 +60,7 @@ call("plan.summary", {"dxf": "...", "config": "..."})   # 返回 dict
 | `workflow.start_parse` | workflow | 提交一次 DXF 解析：立刻返回 run_id，解析在后台跑，可取消 | `project_id`, `dxf` | `{run_id, status}` |
 | `workflow.status` | workflow | 运行清单：阶段、状态、产物、确认快照、回执与事件 | `run_id` | `RunManifest` 的 JSON 形状 |
 | `workflow.confirm` | workflow | 保存用户确认快照并进入 `confirmed`；改确认须开新运行 | `run_id` | `RunManifest` 的 JSON 形状 |
-| `workflow.select` | workflow | 记录选灯快照（数量/型号/功率/CCT/Ra/IES 路径与哈希）；`layout_source=external` 时还带 `placements[]`（坐标/旋转/型号），外部给定灯位覆盖算法建议；后续阶段只认这一组 | `run_id`, `selection` | `RunManifest` 的 JSON 形状 |
+| `workflow.select` | workflow | 记录选灯快照（数量/型号/功率/CCT/Ra/IES 路径与哈希）；`layout_source=external` 时还带 `placements[]`（坐标/旋转/型号），外部给定灯位覆盖算法建议；任一两个灯位平面距离 <0.05 m 直接报重复坐标，不静默通过；后续阶段只认这一组 | `run_id`, `selection` | `RunManifest` 的 JSON 形状 |
 | `workflow.mark_stale` | workflow | 按触发面标 stale：input/confirmation/criteria/luminaire；旧产物保留，delivered 撤 | `run_id`, `reason` | `RunManifest` 的 JSON 形状 |
 | `workflow.cancel` | workflow | 请求取消；解析阶段在导入前后停下，确认门立即取消 | `run_id` | `RunManifest` 的 JSON 形状 |
 | `workflow.list` | workflow | 列出运行（可按项目过滤），按最近更新排序 | — | `{runs[]}` |

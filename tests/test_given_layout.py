@@ -8,6 +8,7 @@ import pytest
 
 from optiflow.adapters.dialux.adapter import task_to_dialux_ir
 from optiflow.adapters.dialux.stf import write_stf
+from optiflow.algo.engine import plan_layout
 from optiflow.given_layout import evaluate_given_layout, fixtures_from_selection
 from optiflow.ir import Geometry, Metric, Point, Space, TaskSpec
 from optiflow.run_manifest import SelectionItem, SelectionPlacement, SelectionSnapshot
@@ -115,3 +116,63 @@ def test_algorithm_selection_cannot_smuggle_placements() -> None:
         snap.validate_layout()
     # 序列化不丢字段（下游能看见它，不会静默丢灯位）
     assert "placements" in json.loads(snap.model_dump_json())
+
+
+def test_external_duplicate_placements_are_rejected_with_pairs() -> None:
+    """30 个实体只有 16 个唯一圆心时，不许静默按 30 盏布灯。"""
+    snap = SelectionSnapshot(
+        items=[SelectionItem(count=2, sku="A")],
+        layout_source="external",
+        placements=[
+            SelectionPlacement(x=1.0, y=2.0, z=3.0),
+            SelectionPlacement(x=1.0, y=2.0, z=3.0),
+        ],
+    )
+    with pytest.raises(ValueError) as exc:
+        snap.validate_layout()
+    msg = str(exc.value)
+    assert "重复坐标" in msg
+    assert "0.05 m" in msg
+    assert "第 1 与第 2 个" in msg
+    assert "(1.000,2.000,3.000)" in msg
+
+
+def test_duplicate_tolerance_is_strict_at_005_m() -> None:
+    near = SelectionSnapshot(
+        items=[SelectionItem(count=2, sku="A")],
+        layout_source="external",
+        placements=[
+            SelectionPlacement(x=1.0, y=1.0, z=3.0),
+            SelectionPlacement(x=1.04, y=1.0, z=3.0),
+        ],
+    )
+    with pytest.raises(ValueError, match="重复坐标"):
+        near.validate_layout()
+
+    just_outside = SelectionSnapshot(
+        items=[SelectionItem(count=2, sku="A")],
+        layout_source="external",
+        placements=[
+            SelectionPlacement(x=1.0, y=1.0, z=3.0),
+            SelectionPlacement(x=1.05, y=1.0, z=3.0),
+        ],
+    )
+    just_outside.validate_layout()  # 等于阈值不拦；小于才拦
+
+
+def test_given_layout_evaluation_carries_u0_calibration() -> None:
+    selection = _selection()
+    fixtures = fixtures_from_selection(selection, default_z=3.0)
+    task = _task().model_copy(update={"fixtures": fixtures})
+    result = evaluate_given_layout(task, fixtures)
+    calib = result["u0_calibration"]
+    assert calib["algorithm_u0"] == pytest.approx(0.6836)
+    assert calib["dialux_u0"] == pytest.approx(0.68)
+    assert calib["algorithm_minus_dialux"] == pytest.approx(0.0036)
+
+
+def test_plan_records_u0_calibration_in_assumptions_and_metric_status() -> None:
+    plan = plan_layout(_task())
+    room = plan.rooms[0]
+    assert any("0.6836" in a and "DIALux" in a for a in plan.assumptions)
+    assert room.metric_status["uniformity_u0_calibration"] == "single_case:+0.0036"

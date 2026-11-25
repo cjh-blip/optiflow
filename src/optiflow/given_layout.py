@@ -15,6 +15,7 @@ from .algo.uniformity import Lambertian, PhotoFixture, evaluate
 from .geometry import point_in_polygon, polygon_area
 from .ir import Fixture, Point, TaskSpec
 from .run_manifest import SelectionSnapshot
+from .u0_calibration import DIALux_U0_CALIBRATION
 
 
 def fixtures_from_selection(selection: SelectionSnapshot, *,
@@ -23,6 +24,7 @@ def fixtures_from_selection(selection: SelectionSnapshot, *,
     """外部给定灯位 → Fixture 列表；algorithm 来源没有 placements，直接报错。"""
     if selection.layout_source != "external":
         raise ValueError("selection.layout_source 不是 external，没有给定灯位可转换")
+    selection.validate_layout()
     if not selection.placements:
         raise ValueError("selection.placements 为空")
 
@@ -136,6 +138,8 @@ def evaluate_given_layout(task: TaskSpec, fixtures: Sequence[Fixture], *,
         "power_density": power_density,
         "lpd_current_limit": lpd_limit,
         "lpd_compliant": (power_density <= lpd_limit) if lpd_limit is not None else None,
+        # 单例校准记录，跟着给定灯位评估一起走；不是修正系数。
+        "u0_calibration": dict(DIALux_U0_CALIBRATION),
     }
 
 
