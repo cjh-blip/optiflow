@@ -21,8 +21,23 @@ def test_with_lpd_and_count():
     """加 LPD≤6.5 与 9 盏 → 天花板 351W；每盏 3750 lm / 39W。"""
     r = backcalc(area_m2=54, target_lux=300, lpd_cap=6.5, count=9)
     assert r["power_budget_w"] == 351.0
-    assert r["per_lamp"] == {"flux_lm": 3750, "power_w": 39.0}
+    assert r["per_lamp"] == {"count": 9, "flux_lm": 3750,
+                             "flux_lm_min": 3750, "power_w": 39.0}
     assert r["state"]["flux_per_lamp"] == 3750
+    assert r["count_fixed"] is True
+
+
+def test_fixed_count_does_not_change_with_target():
+    """N 由图纸定：目标从 300 变 500，N 不变，只抬高单灯光通下限。"""
+    low = backcalc(area_m2=54, target_lux=300, count=9)
+    high = backcalc(area_m2=54, target_lux=500, count=9)
+    assert low["state"]["count"] == high["state"]["count"] == 9
+    assert low["count_fixed"] is True and high["count_fixed"] is True
+    assert low["per_lamp"]["flux_lm"] == 3750
+    assert high["per_lamp"]["flux_lm"] == 6250
+    assert high["per_lamp"]["flux_lm"] > low["per_lamp"]["flux_lm"]
+    assert low["evidence"]["inputs"]["count"] == 9
+    assert high["evidence"]["inputs"]["count"] == 9
 
 
 def test_custom_cu_mf_flags_not_default():

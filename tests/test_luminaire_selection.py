@@ -34,6 +34,18 @@ def test_select_for_room_returns_candidates_bound_to_area(index_file):
     assert all(c["cct_k"] == 4000 for c in out["candidates"])
 
 
+def test_fixed_count_keeps_n_and_only_moves_per_lamp_flux(index_file):
+    """同一组 N=9 灯位，目标 300→500：N 不变，只有单灯光通下限/候选排序变化。"""
+    low = select_for_room(area_m2=16.0, target_lux=300, count=9,
+                          limit=3, index_path=index_file)
+    high = select_for_room(area_m2=16.0, target_lux=500, count=9,
+                           limit=3, index_path=index_file)
+    assert low["state"]["count"] == high["state"]["count"] == 9
+    assert low["backcalc"]["per_lamp"]["flux_lm"] < high["backcalc"]["per_lamp"]["flux_lm"]
+    assert low["backcalc"]["count_fixed"] is True
+    assert high["backcalc"]["count_fixed"] is True
+
+
 def test_call_registered_action(index_file):
     from optiflow.commands import call
 

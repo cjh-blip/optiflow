@@ -47,7 +47,7 @@ call("plan.summary", {"dxf": "...", "config": "..."})   # 返回 dict
 | id | 组 | 做什么 | 必备参数 | 返回 |
 |---|---|---|---|---|
 | `plan.summary` | plan | 房间 DXF（＋灯具图＋配置）→ 摘要四数 ＋ **七项**完整性检查（六项并集＋轮廓点≥3）＋ 家具双口径/单主房 ＋ 校验分桶 | `dxf`, `config` | `{room_count, vertices_total, area_total_m2, furniture_candidates, furniture{count,adopted,excluded,excluded_ids,names}, main_room{id,name,points,area_m2,bbox_m,ceiling_h_m,luminaires{}}, luminaires_total, luminaires_by_kind, luminaires_by_shape, checks[]（七项）, checks_passed, validation{}}` |
-| `plan.light_backcalc` | plan | 选灯反推：面积＋目标照度（＋CU/MF/LPD 上限/灯数）→ 总光通量、功率天花板、单灯区间；**不排灯位、不推荐型号** | `area_m2`, `target_lux` | `{total_flux_lm, power_budget_w, per_lamp{}, params_used, state, evidence}` |
+| `plan.light_backcalc` | plan | 选灯反推：固定灯数 N（图纸灯位）＋目标照度（＋CU/MF/LPD 上限）→ 单灯光通下限、总光通量、功率天花板；目标不参与定盏数；**不排灯位、不推荐型号** | `area_m2`, `target_lux` | `{total_flux_lm, power_budget_w, per_lamp{count,flux_lm,flux_lm_min,power_w}, count_fixed, params_used, state, evidence}` |
 | `ir.validate` | plan | IR 校验：jsonschema ＋ 七条业务规则 | `ir` | `{count, halt[], violations[]}` |
 | `furniture.from_ir` | furniture | IR 家具记录 → 真机链四字段参数（`id/room_id/bbox/height_m`）；bbox 缺失从 polygon 算，room_id 空直接报错点名；口径只此一处 | `ir` | `{count, items[{id,room_id,bbox,height_m}]}` |
 | `service.import_dxf` | plan | DXF 文件 → IR ＋ 完整性检查（读文件并转 base64） | `path` | `PlatformService.import_dxf` 的返回 |
@@ -184,6 +184,7 @@ register(Command(id="dialux.parse", handler=..., group="dialux",
 - 2026-10-18（队列 E 阶段1）：壳侧新增 `dialux.real.*` 五动作（`app_real.py` 经 `register()` 登记，self-check 动作 14 → 19）：子进程走 dc `scripts/real_action.py`（JSONL step/receipt 契约），非 Windows 与缺仓两道人话守卫，进度走 `set_step_sink` 侧信道（参数与回执 shape 不变）；本静态清单仍只列平台自登记的 10 个，外部注册详见上节。
 - 2026-10-30（P0，AWS 工具判据体检）：① `_read_json` / `_coerce` 报错带全动作＋参数＋填法，`FileNotFoundError` / 其余 `OSError` 转 `CommandError`，不再升级成 MCP `-32603`；② `Param` 新增 `enum` 字段，MCP schema 带出 `default` 与 `enum`（只进 schema，`spec()` 键集不变，对外形状零改动）；`plan.select_luminaire` / `report.assemble*` 三个已声明的默认值首次真发得出去；③ `json` 类型由 `object` 收成 `object/array/string`（全仓 12 个 `json` 参数逐个机检一致）。分支 `fix/toolshed-param-and-schema`，审计全文见 `optiflow-app/注册表判据体检_AWS工具判据_v0.1.md`。
 - 2026-11-24（五阶段阶段 A 第一段）：新增 `workflow.*` 八个动作与 `RunManifest` 落盘（`runs/<run_id>/manifest.json`）；解析进入后台工作流，支持解析中取消、确认门、选灯快照、stale 触发面、产物哈希白名单；`delivered` 只认非 stale 的 `dialux_report`。`report_package` v1 的 `actual_lux` 收口为 `estimated_lux` ＋ `value_source=estimated`。新增 `tests/test_run_manifest.py` / `test_workflow.py` / `test_api_workflow.py` / `test_e2e_20261029_counterexample.py`。
+- 2026-11-25（灯数由图纸决定）：`plan.light_backcalc` 的 `count` 语义收成「图纸固定 N」；`per_lamp.flux_lm` / `flux_lm_min` 是达标所需单灯光通下限，`count_fixed` 明确标出。`plan.select_luminaire` 仍要求 count，不用面积反算。新增 `test_fixed_count_does_not_change_with_target` / `test_fixed_count_keeps_n_and_only_moves_per_lamp_flux`。
 - 2026-10-30（未改，记账）：`plan.select_luminaire` 10 个参数已过 AWS 的「八个」门槛（手写层 `optiflow_plan_lighting` 13 个），留待拆分；`report.assemble_from_pdf` 的 `criteria` / `criteria_path` 同义二选一列 P1。**另三件已知欠债**：
   - **enum 只通了管道，零动作声明**（实测 `Param.enum` 用得上的参数 = 0）：`pipeline` 仍是自由字符串，`get_pipeline` 那边已经写好了「可用: [...]」的报错却没接上 schema。接上是 P1 的一行活。
   - **HTTP 侧 `path` 参数缺文件回 500 而非 400**（见约定 4）；MCP 侧不受影响。

@@ -10,9 +10,13 @@
 
     工作面照度  E = Φ_total × CU × MF / A   →   反推  Φ_total = E × A / (CU × MF)
     功率天花板  P_budget = LPD_cap × A            （给了 LPD 上限才算）
-    单灯（给了灯数 N）  Φ_lamp = Φ_total / N ；  P_lamp = P_budget / N
+    单灯（给了固定灯数 N）  Φ_lamp_min = Φ_total / N ；P_lamp = P_budget / N
 
-返回里 `params_used` 标明哪些用了缺省值，`evidence.formula` 带公式，
+如果 `count` 是图纸给定灯位，N 是**输入事实**，不是这里算出来的建议值：
+目标照度只决定单灯光通下限（用来筛型号）和最终达标判定，不再参与“该放几盏”。
+只有调用方明确走面积 fallback 时，才应由上层按面积先估 N，再把 N 传进来。
+返回里 `count_fixed` 标 N 是否已固定；`per_lamp.flux_lm` 是达标所需的下限。
+`params_used` 标明哪些用了缺省值，`evidence.formula` 带公式，
 供报告「灯具选型列表」引作依据；数字取整到工程说得过去的精度。
 """
 from __future__ import annotations
@@ -56,7 +60,9 @@ def backcalc(*, area_m2: float, target_lux: float,
     if count is not None:
         n = int(count)
         per_lamp = {
+            "count": n,
             "flux_lm": round(total_lm / n),
+            "flux_lm_min": round(total_lm / n),
             "power_w": round(budget_w / n, 1) if budget_w is not None else None,
         }
 
@@ -64,6 +70,7 @@ def backcalc(*, area_m2: float, target_lux: float,
         "total_flux_lm": total_lm,
         "power_budget_w": budget_w,
         "per_lamp": per_lamp,
+        "count_fixed": count is not None,
         "params_used": {
             "cu": cu_v,
             "mf": mf_v,
@@ -76,7 +83,9 @@ def backcalc(*, area_m2: float, target_lux: float,
             "total_flux_lm": total_lm,
             "power_budget_w": budget_w,
             "count": int(count) if count is not None else None,
+            "count_fixed": count is not None,
             "flux_per_lamp": per_lamp["flux_lm"] if per_lamp else None,
+            "flux_per_lamp_min": per_lamp["flux_lm_min"] if per_lamp else None,
         },
         "evidence": {
             "inputs": {"area_m2": area, "target_lux": lux, "cu": cu_v, "mf": mf_v,
