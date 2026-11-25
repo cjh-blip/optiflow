@@ -29,6 +29,17 @@ DIALux_U0_CALIBRATION: Dict[str, Any] = {
         "单例校准，不是修正系数；算法 U0 仍为逐点法仅直射、朗伯近似。"
         "不能据此把 U0 不达标写成设计不达标，也不能外推到 208 的 17 点异形房。"
     ),
+    # 补充交叉核对（不是主校准）：208 同坐标 28 灯位，DIALux 实算 U0 0.38。
+    # U0 是比值，不随光通量变；同一组坐标下算法 0.4403，仍高于 DIALux。
+    "cross_check_208_28": {
+        "case": "208 aligned_luminaire_coordinates 28 灯位",
+        "work_plane_m": 0.75,
+        "algorithm_u0": 0.4403,
+        "dialux_u0": 0.38,
+        "algorithm_minus_dialux": 0.0603,
+        "source": "交付_报告规范_20261011.md:61（856 lx / U0 0.38，28 灯 / 0.75 m）",
+        "note": "同一 208 房型与坐标；算法仍高于 DIALux，不是偏低。"
+    },
 }
 
 
