@@ -25,6 +25,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..ir import Fixture, Metric, Point, TaskSpec
 from ..geometry import point_in_polygon
 from ..u0_calibration import calibration_assumption, calibration_metric_status
+from ..illuminance_calibration import (
+    calibration_assumption as illuminance_calibration_assumption,
+    calibration_metric_status as illuminance_calibration_metric_status,
+)
 from .layout import (
     DEFAULT_EDGE_FACTOR,
     DEFAULT_SHR_LIMIT,
@@ -133,7 +137,9 @@ class RoomPlan:
     #: gap / gap_pct / cause / action——界面拿去直接显示，不用再解析 warning 文本。
     shortfalls: List[Dict[str, Any]] = field(default_factory=list)
     #: 照明功率密度（W/m²）与两层限值。
-    #: lpd_compliant 看现行值（强制，8.0）；lpd_meets_target 看目标值（推荐，6.5）。
+    #: lpd_compliant 只保留算法口径比较（现行值 8.0），不作合规结论；
+    #: lpd_meets_target 只保留目标值比较（推荐 6.5）。照度链路校准前，
+    #: 报告与界面把 LPD 标为算法口径，不能拿这两个布尔下结论。
     #: 为 None 表示没算出功率，既不是合规也不是不合规。
     power_total_w: Optional[float] = None
     power_density: Optional[float] = None
@@ -601,7 +607,7 @@ def plan_layout(task: TaskSpec, *,
 
         # 照度档位：400 lx 不是标准分级里的一档（GB/T 50034-2024 第 4.1.1 条）。
         # 这件事比折算口径重要——用户得知道自己在做一个非标设定。
-        lpd_basis = standard_basis
+        lpd_basis = "算法口径估算（暂不作结论）：" + standard_basis
         if std is not None and room_target > (std.illuminance_lux or 0) + 1e-6:
             scaled = (std.lpd_current * room_target / std.illuminance_lux
                       if std.lpd_current and std.illuminance_lux else None)
@@ -650,38 +656,41 @@ def plan_layout(task: TaskSpec, *,
                     "不能据此判定设计不达标，也不能据此判定配光不够宽"),
                 "action": "先补轮廓筛掉的灯、试相邻盏数让网格落满；仍不达标再用厂商 IES 复核配光；不能把算法口径写成设计结论",
             })
-        # LPD 分两层判：超现行值才算「不合规」，进 shortfalls；
-        # 过了现行值但没达到目标值，只是「不够好」，单独记，不抹成不合规。
+        # LPD 分两层判：算法口径下高于现行值进 shortfalls；
+        # 但照度链路还有 −15.4% 的未定偏差，LPD 不能写成合规/不合规结论。
         if not lpd_compliant and current_limit is not None:
             need_efficacy = actual_count * flux_per_fixture / (current_limit * area)
             shortfalls.append({
-                "metric": "power_density", "label": "照明功率密度 LPD（现行值）",
+                "metric": "power_density", "label": "照明功率密度 LPD（算法口径）",
                 "actual": round(power_density, 2), "target": current_limit,
-                "unit": "W/m2", "direction": "over", "severity": "non_compliant",
+                "unit": "W/m2", "direction": "over", "severity": "estimated_over",
                 "gap": round(power_density - current_limit, 2),
                 "gap_pct": round((power_density - current_limit)
                                  / current_limit * 100.0, 1),
                 "cause": (
-                    f"{actual_count} 盏 × {power_per_fixture:.1f} W ÷ {area:.2f} m² "
-                    f"= {power_density:.2f} W/m²，超过现行值 {current_limit:g} W/m²"
+                    f"算法口径估算：{actual_count} 盏 × {power_per_fixture:.1f} W ÷ {area:.2f} m² "
+                    f"= {power_density:.2f} W/m²，高于现行值 {current_limit:g} W/m²"
                     f"（{std.sources['lpd_current'] if std else LPD_STANDARD_CURRENT}）；"
                     f"功率来源：{power_source}。{lpd_basis}。补灯把照度补够了，"
-                    "但灯越多功率越大，照度与 LPD 在这里互相打架"),
+                    "但灯越多功率越大，照度与 LPD 在这里互相打架；因照度链路校准 "
+                    "−15.4%，不据此下结论"),
                 "action": (
-                    f"换光效更高的灯具（同光通量下功率更小；要在现行值下合规需光效 ≥ "
-                    f"{need_efficacy:.0f} lm/W），或减少盏数改用更大功率的灯具"),
+                    f"按算法口径估算，换光效更高的灯具（同光通量下功率更小；要在现行值下需光效 ≥ "
+                    f"{need_efficacy:.0f} lm/W），或减少盏数改用更大功率的灯具；"
+                    "LPD 结论等照度链路校准定下来再给"),
                 "standard": (std.sources["lpd_current"] if std else LPD_STANDARD_CURRENT),
             })
             if predicted_lumen >= room_target - 1e-6:
                 room_warnings.append(
-                    f"照度达标（{predicted_lumen:.1f} lx ≥ {room_target:.0f} lx）但 LPD "
-                    f"{power_density:.2f} W/m² 超过现行值 {current_limit:g} W/m²："
+                    f"算法口径估算：照度 {predicted_lumen:.1f} lx ≥ {room_target:.0f} lx，"
+                    f"LPD {power_density:.2f} W/m² 高于现行值 {current_limit:g} W/m²；"
                     f"现有灯具下这两个指标无法同时满足，需要换更高光效的灯具"
-                    f"（≥{need_efficacy:.0f} lm/W）")
+                    f"（≥{need_efficacy:.0f} lm/W）；LPD 暂不作结论")
         elif lpd_compliant and not lpd_meets_target and target_limit is not None:
             room_warnings.append(
-                f"LPD {power_density:.2f} W/m² 合规（现行值 ≤{current_limit:g}），"
-                f"但未达到目标值 {target_limit:g} W/m²；这是优化空间，不是合规问题")
+                f"算法口径估算：LPD {power_density:.2f} W/m² 低于现行值 {current_limit:g}，"
+                f"但未达到目标值 {target_limit:g} W/m²；这是优化空间，"
+                "LPD 暂不作结论")
 
         fixtures = [
             Fixture(
@@ -720,6 +729,8 @@ def plan_layout(task: TaskSpec, *,
         # U0 是算法口径，校准只覆盖一个 DIALux 同构样本；把这个状态显式带出去，
         # 避免报告把「算法口径下不达标」写成「设计不达标」。
         metric_status["uniformity_u0_calibration"] = calibration_metric_status()
+        # 照度校准单独一格，不能和 U0 合成一个笼统的「校准」。
+        metric_status["illuminance_avg_calibration"] = illuminance_calibration_metric_status()
 
         rooms.append(RoomPlan(
             space_id=space.id, area=area, room_index=k, utilization_factor=uf,
@@ -776,6 +787,7 @@ def plan_layout(task: TaskSpec, *,
     )
     assumptions.append(f"均匀度按 {spacing} m 网格、距墙 {margin} m 边距采样")
     assumptions.append(calibration_assumption())
+    assumptions.append(illuminance_calibration_assumption())
     assumptions.append(
         "边缘间距因子：" + "、".join(
             f"{r.space_id}={r.edge_factor:.2f}" for r in rooms

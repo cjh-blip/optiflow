@@ -95,7 +95,7 @@ def _luminaire_section(plan: LayoutPlan, task: TaskSpec) -> Dict[str, Any]:
         "count": len(fixtures),
         "total_power_w": round(total_power, 1),
         "note": ("功率由光通量按假定光效反推，不是灯具额定功率；"
-                 "换灯具型号或光效后 LPD 与合规结论都会变"
+                 "换灯具型号或光效后 LPD 估算会变"
                  if kind == "derived" else None),
     }
 
@@ -140,17 +140,20 @@ def _verdict(room: RoomPlan) -> Dict[str, Any]:
     """三层判据。**「合规」与「达标」不是一回事**，不能挤成一个布尔。
 
     - compulsory_ok：**三态** pass / fail / unevaluated。判定集合是全部**强制性**要求：
-        LPD 现行值（GB 55015-2021，建筑节能通用规范，表 3.3.7 系列）
-        Ra 与 SVM（GB 55016-2021，建筑环境通用规范）
+        Ra 与 SVM（GB 55016-2021，建筑环境通用规范）；LPD 现行值暂不进入
+        结论——照度链路还有 −15.4% 未定偏差，灯数又是补灯补出来的。
       后两项当前算不了，所以只要有未计算项且没有 fail，整格就是 **unevaluated** 并列出
       missing。**绝不因为「没算就是没超」滑成 pass**——那等于告诉读者
       「这间房符合强制规范」，而实际上我们只查了三分之一。
-    - standard_pass：照度 / U0 / LPD 目标值按 GB/T 50034 逐项判（推荐性国标），已计算项全过才 true。
-    - target_met：LPD 目标值这类更严的推荐线。
+    - standard_pass：照度 / U0 按 GB/T 50034 逐项判（推荐性国标），已计算项全过才 true。
+    - target_met：LPD 目标值这类更严的推荐线；照度校准前固定为 None。
+    - lpd_conclusion：固定 not_conclusive，LPD 只标算法口径。
     """
     # 强制项：值 = None 表示未计算（不是「没超」）。
+    # LPD 现行值现在也不下结论：照度链路还有 −15.4% 的未定偏差，
+    # 灯数又是补灯补出来的，拿它判强制合规会把估算当实测。
     compulsory: Dict[str, Optional[bool]] = {
-        "lpd_current": (None if room.lpd_compliant is None else bool(room.lpd_compliant)),
+        "lpd_current": None,
         "ra": None,   # 要 SPD 或额定 Ra，当前 IR 没有
         "svm": None,  # 要频闪参数（SVM），当前 IR 没有
     }
@@ -167,18 +170,19 @@ def _verdict(room: RoomPlan) -> Dict[str, Any]:
         "illuminance_avg": room.predicted_avg_lumen >= room.target_lux - 1e-6,
         "uniformity_u0": room.uniformity_ok,
     }
-    if room.lpd_current_limit is not None and room.lpd_compliant is not None:
-        evaluated["power_density"] = bool(room.lpd_compliant)
-    unevaluated = sorted(k for k, v in room.metric_status.items()
-                         if v in ("not_computed", "not_specified", "not_in_standard"))
+    # LPD 不是「漏算」，而是「结论未定」：照度链路校准前不进入 evaluated。
+    unevaluated = sorted(set(
+        k for k, v in room.metric_status.items()
+        if v in ("not_computed", "not_specified", "not_in_standard")
+    ) | {"power_density"})
     return {
         "compulsory_ok": compulsory_state,
         "compulsory_detail": compulsory,
         "compulsory_missing": missing,
         "standard_pass": (None if room.standard_key is None
                           else all(evaluated.values())),
-        "target_met": (None if room.lpd_meets_target is None
-                       else bool(room.lpd_meets_target)),
+        "target_met": None,
+        "lpd_conclusion": "not_conclusive",
         "evaluated": evaluated,
         "unevaluated": unevaluated,
     }
@@ -219,6 +223,9 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
                 "compliant": room.lpd_compliant,
                 "meets_target": room.lpd_meets_target,
                 "basis": room.lpd_basis,
+                # 照度链路还有未定偏差，LPD 只是算法口径，不能当结论。
+                "value_source": "estimated",
+                "conclusion": "not_conclusive",
             },
             "fixture_count": len(room.fixtures),
             "nominal_count": room.lumen_method_count,

@@ -193,17 +193,19 @@ def power_density_within_limit(metric_name: str = "power_density",
         limit = run.result.metric(limit_name)
         if value is None or limit is None:
             return [Check(
-                name=f"{run.name}:LPD 现行值",
+                name=f"{run.name}:LPD（算法口径）",
                 passed=True,
                 detail="没有 LPD 现行值可对账（房间类型未指定或未收录），跳过",
             )]
         passed = value <= limit + 1e-9
         return [Check(
-            name=f"{run.name}:LPD<={limit:g} W/m2",
+            name=f"{run.name}:LPD（算法口径）<={limit:g} W/m2",
             passed=passed,
-            detail=(f"power_density={value:g} W/m2，现行值 {limit:g} W/m2"
+            detail=(f"power_density={value:g} W/m2，现行值 {limit:g} W/m2；"
+                    "算法口径估算，暂不作结论"
                     if passed else
-                    f"power_density={value:g} W/m2，超过现行值 {limit:g} W/m2"),
+                    f"power_density={value:g} W/m2，高于现行值 {limit:g} W/m2；"
+                    "算法口径估算，暂不作结论"),
         )]
 
     return check

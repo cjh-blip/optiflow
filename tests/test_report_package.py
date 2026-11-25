@@ -63,8 +63,10 @@ def test_room_shape_has_every_contracted_field():
                 "metric_status", "warnings"):
         assert key in room, f"缺房间字段 {key}"
     for key in ("actual", "current_limit", "target_limit", "compliant",
-                "meets_target", "basis"):
+                "meets_target", "basis", "value_source", "conclusion"):
         assert key in room["lpd"], f"缺 lpd 子字段 {key}"
+    assert room["lpd"]["value_source"] == "estimated"
+    assert room["lpd"]["conclusion"] == "not_conclusive"
 
 
 # ---------------------------------------------------------------- 追溯
@@ -213,7 +215,8 @@ def test_compulsory_is_unevaluated_because_ra_and_svm_are_not_computed():
     assert v["compulsory_ok"] == "unevaluated"
     assert "ra" in v["compulsory_missing"]
     assert "svm" in v["compulsory_missing"]
-    assert v["compulsory_detail"]["lpd_current"] is True
+    assert "lpd_current" in v["compulsory_missing"]
+    assert v["compulsory_detail"]["lpd_current"] is None
 
 
 def test_ra_cite_includes_mandatory_standard():
@@ -223,10 +226,12 @@ def test_ra_cite_includes_mandatory_standard():
         "Ra 是强制要求，出处必须带 GB 55016，不能只挂推荐性国标"
 
 
-def test_compulsory_fail_when_lpd_over_current_limit():
+def test_lpd_is_not_a_compliance_verdict_until_illuminance_calibrated():
     v = _pkg(extra={"fixture_power_w": 400.0})["rooms"][0]["verdict"]
-    assert v["compulsory_ok"] == "fail"
-    assert v["compulsory_detail"]["lpd_current"] is False
+    assert v["compulsory_ok"] == "unevaluated"
+    assert v["compulsory_detail"]["lpd_current"] is None
+    assert v["lpd_conclusion"] == "not_conclusive"
+    assert "power_density" in v["unevaluated"]
 
 
 def test_totals_no_longer_claim_fully_compliant():
