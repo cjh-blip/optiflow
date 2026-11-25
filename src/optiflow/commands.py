@@ -390,6 +390,22 @@ def _cmd_workflow_artifact(*, run_id: str, key: str) -> Dict[str, Any]:
             "sha256": ref.sha256 if ref else None}
 
 
+def _cmd_workflow_record_real(*, run_id: str, actual_count: int,
+                              metrics: Any = None,
+                              report_path: Optional[str] = None,
+                              evo_path: Optional[str] = None,
+                              note: str = "") -> Dict[str, Any]:
+    """记实算结果。数量与选灯快照不一致会抛 QuantityMismatch（清单同时落 failed）。"""
+    data = _read_json(metrics) if isinstance(metrics, str) else metrics
+    return _workflow().record_real_results(
+        run_id, actual_count=actual_count, metrics=data,
+        report_path=report_path, evo_path=evo_path, note=note)
+
+
+def _cmd_workflow_deliver(*, run_id: str, note: str = "") -> Dict[str, Any]:
+    return _workflow().deliver(run_id, note)
+
+
 # --------------------------------------------------------------------- 注册表
 #: 只收「纯函数、无外部依赖副作用」的动作。service 实例类与真机链动作在
 #: `docs/action-contract.md` 的「待收编」一节列着 —— 收编它们要先定「谁持有 service」。
@@ -636,6 +652,36 @@ _COMMANDS: Tuple[Command, ...] = (
         params=(
             Param("run_id", "str", help="运行 id"),
             Param("key", "str", help="产物 key（如 ir）"),
+        ),
+    ),
+    Command(
+        id="workflow.record_real",
+        handler=_cmd_workflow_record_real,
+        group="workflow",
+        description=("记 DIALux 实算结果：数量必须等于选灯快照（不等则失败并抛）；"
+                     "report_path 与 evo_path 一起登记才能证明同源"),
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("actual_count", "int", help="DIALux 里实际落下的灯具件数"),
+            Param("metrics", "json", required=False, help="回读的指标（对象或 JSON 路径）"),
+            Param("report_path", "path", required=False,
+                  help="DIALux 导出的实算报表 PDF 绝对路径"),
+            Param("evo_path", "path", required=False,
+                  help="本次运行最终保存的 .evo 绝对路径（所有改动之后另存的那份）"),
+            Param("note", "str", required=False, help="备注"),
+        ),
+    ),
+    Command(
+        id="workflow.deliver",
+        handler=_cmd_workflow_deliver,
+        group="workflow",
+        description=("交付：要求非 stale 的 dialux_report；若同时登记了 dialux_evo，"
+                     "两者都必须非 stale（防止旧工程配新报表）"),
+        returns="RunManifest 的 JSON 形状",
+        params=(
+            Param("run_id", "str", help="运行 id"),
+            Param("note", "str", required=False, help="交付备注"),
         ),
     ),
 )

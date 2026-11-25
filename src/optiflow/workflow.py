@@ -241,14 +241,15 @@ class WorkflowService:
     def record_real_results(self, run_id: str, *, actual_count: int,
                             metrics: Optional[Dict[str, Any]] = None,
                             report_path: Optional[str | Path] = None,
+                            evo_path: Optional[str | Path] = None,
                             note: str = "") -> Dict[str, Any]:
-        """记录 DIALux 实算结果。数量不一致时清单要落 failed，异常照抛。"""
+        """记录 DIALux 实算结果。``evo_path`` 给最终工程，与 PDF 一起登记同源。"""
         with self._lock:
             manifest = self.store.load(run_id)
             try:
                 manifest.record_real_results(
                     actual_count=actual_count, metrics=metrics,
-                    report_path=report_path, note=note)
+                    report_path=report_path, evo_path=evo_path, note=note)
             except QuantityMismatch:
                 # 失败也是结果：先把 failed 状态落盘，再把异常交给调用方。
                 self.store.save(manifest)

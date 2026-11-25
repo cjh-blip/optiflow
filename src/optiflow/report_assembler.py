@@ -388,9 +388,42 @@ def metrics_rows(pkg: Dict[str, Any],
     return rows
 
 
+def _is_prediction_package(pkg: Dict[str, Any]) -> bool:
+    """这个结果包是不是「算法预测」而不是「DIALux 实算」。
+
+    判据只有一条：包里有 ``value_source == "estimated"``，或者顶层
+    ``kind``/``schema_version`` 指向 report_package v2 的预测包。
+
+    为什么必须有它：``report_package`` v2 里的 ``estimated_lux`` 是 LayoutPlan
+    的预测值，形状与实算包长得像；不设闸的话「预估值」会被渲染到「实测值」表头
+    下面，读者没有任何办法分辨——这正是 2026-11 评审最致命的一类错。
+    """
+    if str(pkg.get("value_source") or "") == "estimated":
+        return True
+    if str(pkg.get("kind") or "") == "algorithm_prediction":
+        return True
+    rooms = pkg.get("rooms")
+    if isinstance(rooms, list) and rooms:
+        if any(isinstance(r, dict) and r.get("value_source") == "estimated"
+               for r in rooms):
+            return True
+    return False
+
+
 def _effect_block(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> str:
+    """明效果块。
+
+    表头按数据来源切换：实算包写「实测值」，预测包写「预估值」并加一行说明。
+    这不是措辞洁癖——两种数的可信度差一个量级，混在一个表头下就是误导。
+    """
+    predicted = _is_prediction_package(pkg)
+    value_header = "预估值" if predicted else "实测值"
     lines = [_block_header("2. 照明效果（六项指标）"), ""]
-    lines.append("| 指标 | 实测值 | 判据阈值 | 判定 |")
+    if predicted:
+        lines.append("> ⚠ 本表为**算法预估**（未经 DIALux 实算），"
+                     "不得作为验收或合规结论依据。")
+        lines.append("")
+    lines.append(f"| 指标 | {value_header} | 判据阈值 | 判定 |")
     lines.append("|---|---:|---:|---|")
     for metric in _METRICS:
         value = _metric_value(pkg, metric)
@@ -564,6 +597,9 @@ def _missing_block(pkg: Dict[str, Any], price: Optional[Dict[str, Any]],
     if _dig(pkg, ("workplane", "ugr")) is None:
         missing.append("UGR 实测值（报表未含眩光计算页）")
     lines.append("**结论**：以上指标均来自 DIALux 导出（机读结果包），AI 只做组织与文字。")
+    if _is_prediction_package(pkg):
+        lines[-1] = ("**结论**：以上指标为**算法预估**（未进 DIALux 实算），"
+                     "本报告不能作为验收或合规依据；实算结论须以 DIALux 回读报表为准。")
     lines.append("")
     if missing:
         lines.append("**未取证项**：")
