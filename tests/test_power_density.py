@@ -146,6 +146,7 @@ def test_above_standard_lux_explains_basis():
     room = plan_layout(_task(500.0, room_type="meeting_room")).rooms[0]
     assert "超标准设计" in room.lpd_basis
     assert "折算" in room.lpd_basis and "不折算" in room.lpd_basis
+    assert "算法口径" in room.lpd_basis
 
 
 # ---------------------------------------------------------------- 功率与冲突
@@ -176,10 +177,12 @@ def test_over_current_limit_is_non_compliant_shortfall():
     room = plan_layout(_task(300.0, extra={"fixture_power_w": 400.0})).rooms[0]
     assert room.lpd_compliant is False
     item = next(s for s in room.shortfalls if s["metric"] == "power_density")
+    assert "算法口径" in item["label"]
+    assert "算法口径" in item["cause"]
     for key in ("metric", "label", "actual", "target", "unit", "gap", "gap_pct",
                 "cause", "action", "standard", "direction", "severity"):
         assert key in item, f"缺字段 {key}"
-    assert item["severity"] == "non_compliant" and item["gap"] > 0
+    assert item["severity"] == "estimated_over" and item["gap"] > 0
     assert "3.3.7-3" in item["standard"]
 
 

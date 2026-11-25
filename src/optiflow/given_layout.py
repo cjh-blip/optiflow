@@ -16,6 +16,7 @@ from .geometry import point_in_polygon, polygon_area
 from .ir import Fixture, Point, TaskSpec
 from .run_manifest import SelectionSnapshot
 from .u0_calibration import DIALux_U0_CALIBRATION
+from .illuminance_calibration import DIALux_ILLUMINANCE_CALIBRATION
 
 
 def fixtures_from_selection(selection: SelectionSnapshot, *,
@@ -140,6 +141,8 @@ def evaluate_given_layout(task: TaskSpec, fixtures: Sequence[Fixture], *,
         "lpd_compliant": (power_density <= lpd_limit) if lpd_limit is not None else None,
         # 单例校准记录，跟着给定灯位评估一起走；不是修正系数。
         "u0_calibration": dict(DIALux_U0_CALIBRATION),
+        # 照度链路校准与 U0 分开，不能合并成一个「校准」。
+        "illuminance_calibration": dict(DIALux_ILLUMINANCE_CALIBRATION),
     }
 
 

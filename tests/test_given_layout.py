@@ -170,10 +170,17 @@ def test_given_layout_evaluation_carries_u0_calibration() -> None:
     assert calib["dialux_u0"] == pytest.approx(0.68)
     assert calib["algorithm_minus_dialux"] == pytest.approx(0.0036)
     assert calib["cross_check_208_28"]["algorithm_minus_dialux"] == pytest.approx(0.0603)
+    illum = result["illuminance_calibration"]
+    assert illum["algorithm"]["illuminance_lx"] == pytest.approx(603.9)
+    assert illum["dialux"]["illuminance_lx"] == pytest.approx(714.0)
+    assert illum["algorithm_minus_dialux_pct"] == pytest.approx(-15.42)
+    assert illum["uf_gap"] == pytest.approx(0.1355)
 
 
 def test_plan_records_u0_calibration_in_assumptions_and_metric_status() -> None:
     plan = plan_layout(_task())
     room = plan.rooms[0]
     assert any("0.6836" in a and "DIALux" in a for a in plan.assumptions)
+    assert any("照度口径校准" in a and "603.9" in a for a in plan.assumptions)
     assert room.metric_status["uniformity_u0_calibration"] == "single_case:+0.0036"
+    assert room.metric_status["illuminance_avg_calibration"] == "single_case:-15.4%"
