@@ -598,7 +598,7 @@ _COMMANDS: Tuple[Command, ...] = (
         id="workflow.select",
         handler=_cmd_workflow_select,
         group="workflow",
-        description="记录选灯快照（数量/型号/功率/CCT/Ra/IES 路径与哈希）；后续阶段只认这一组",
+        description="记录选灯快照（数量/型号/功率/CCT/Ra/IES 路径与哈希）；layout_source=external 可带 placements（坐标/旋转/型号）",
         returns="RunManifest 的 JSON 形状",
         params=(
             Param("run_id", "str", help="运行 id"),

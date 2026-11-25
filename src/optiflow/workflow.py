@@ -210,6 +210,9 @@ class WorkflowService:
                 else SelectionSnapshot.model_validate(selection))
         if not snap.items:
             raise ValueError("选灯快照不能为空：至少一款灯")
+        snap.validate_layout()
+        if not basis and not snap.basis:
+            basis = "外部给定灯位" if snap.layout_source == "external" else "算法建议灯位"
         for item in snap.items:
             if not item.ies_path:
                 continue

@@ -60,6 +60,8 @@ PROG_VERS = "0.1"
 FURNITURE_NAME_PREFIX = "家具_"
 #: 坐标/高度四舍五入位数
 COORD_NDIGITS = 3
+#: 灯具坐标保留更多位：给定灯位要“逐位一致”，不能被房间顶点的 3 位精度抹掉。
+LUM_COORD_NDIGITS = 6
 #: 无 project.name 时的兜底工程名（write_stf 另有「退回输出文件名」的兜底）
 DEFAULT_PROJECT_NAME = "dialux-project"
 #: 面积下限：≤ 此值视为退化多边形（共线/零面积），直接报错
@@ -85,6 +87,16 @@ def _fmt(value: float) -> str:
     if v == 0:  # 干掉 round 产生的 -0.0（真实 IR 里有 -1.4e-16 这种坐标）
         v = 0.0
     text = f"{v:.{COORD_NDIGITS}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def _fmt_lum(value: float) -> str:
+    v = round(float(value), LUM_COORD_NDIGITS)
+    if v == 0:
+        v = 0.0
+    text = f"{v:.{LUM_COORD_NDIGITS}f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
@@ -363,13 +375,20 @@ def _luminaire_lines(luminaires: Sequence[Dict[str, Any]]) -> List[str]:
     """
     lines = []
     for i, lum in enumerate(luminaires, start=1):
-        x = _fmt(float(lum.get("x", 0.0)))
-        y = _fmt(float(lum.get("y", 0.0)))
-        z = _fmt(float(lum.get("z", 0.0)))
+        fmt = _fmt_lum if lum.get("precise") else _fmt
+        x = fmt(float(lum.get("x", 0.0)))
+        y = fmt(float(lum.get("y", 0.0)))
+        z = fmt(float(lum.get("z", 0.0)))
+        rot = lum.get("rotation") or (0.0, 0.0, 0.0)
+        if isinstance(rot, (int, float)):
+            rot = (0.0, 0.0, float(rot))
+        rot = tuple(float(v) for v in rot)
+        if len(rot) != 3:
+            raise ValueError(f"Lum{i}.rotation 必须是 3 个数：{rot}")
         name = _clean(str(lum.get("symbol") or f"Lum{i}"))
         lines.append(f"Lum{i}={name}")
         lines.append(f"Lum{i}.Pos={x} {y} {z}")
-        lines.append(f"Lum{i}.Rot=0 0 0")
+        lines.append(f"Lum{i}.Rot={fmt(rot[0])} {fmt(rot[1])} {fmt(rot[2])}")
     return lines
 
 
