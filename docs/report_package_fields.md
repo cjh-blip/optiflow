@@ -13,6 +13,7 @@
 |---|---|---|
 | `schema_version` | int | 当前 2。不兼容变更才 +1 |
 | `generated_at` | str | ISO8601 UTC |
+| `confirmation` | object | 这次运行的确认方式：`{mode, human_reviewed, note}`；`mode=auto` 表示自动确认、未经人工核对 |
 | `rooms` | array | 房间清单，见下 |
 | `standards_cited` | array | 判据出处表，见下。**报告附录直接用** |
 | `shortfalls` | array | 缺口与建议，形状见下 |

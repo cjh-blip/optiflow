@@ -356,6 +356,12 @@ class RunManifest(BaseModel):
         if _STAGE_INDEX[stage] <= _STAGE_INDEX[self.stage]:
             raise ValueError(
                 f"阶段只能向前：当前 {self.stage.value}，目标 {stage.value}")
+        # stale 的选灯快照不能继续生成实算输入：否则过期方案会被拿去配新实测，
+        # 最后以 delivered 的形态混进交付。
+        if stage is WorkflowStage.INPUTS_READY and self.selection_stale:
+            raise ValueError(
+                "选灯快照已 stale（输入/确认/灯具变更后未重选），"
+                "不能推进到 inputs_ready；请重新选灯或开新运行")
         if stage is WorkflowStage.DELIVERED:
             self._require_real_evidence()
         if self.status is RunStatus.QUEUED:
@@ -432,6 +438,10 @@ class RunManifest(BaseModel):
 
     # ------------------------------------------------------------ 实算与交付
     def _require_real_evidence(self) -> None:
+        if self.selection_stale:
+            raise ValueError(
+                "选灯快照已 stale（输入/确认/灯具变更后未重选），"
+                "不能记录实算结果或交付；请重新选灯或开新运行")
         if not self.has_source("dialux_report"):
             raise ValueError(
                 "delivered 只能由 dialux_report 触发：没有非 stale 的 DIALux 实算产物")
@@ -447,6 +457,10 @@ class RunManifest(BaseModel):
         """
         if self.selection is None:
             raise ValueError("没有选灯快照，不能记录实算结果")
+        if self.selection_stale:
+            raise ValueError(
+                "选灯快照已 stale（输入/确认/灯具变更后未重选），"
+                "不能记录实算结果；请重新选灯或开新运行")
         selected = self.selection.total_count
         actual = int(actual_count)
         if actual != selected:

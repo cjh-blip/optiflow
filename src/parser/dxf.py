@@ -180,8 +180,9 @@ class ParseConfig:
     smooth_room_rings: bool = True
     # 凹槽/凸台面积上限（m²），与 validator 规则 2 的下限 0.5 m² 一致
     notch_max_area_m2: float = 0.5
-    # 默认净高，若指定则 IR space.ceil_h 自动写入
-    default_ceil_h: Optional[float] = 2.8
+    # 默认净高：None 表示不猜。没有样本元数据/用户输入时，宁可让上游要求补填，
+    # 也不要把一个看不见的假设写进 IR（层高直接影响房间指数与利用系数）。
+    default_ceil_h: Optional[float] = None
     # 会议桌默认桌面高度（米）；逐件覆盖能力留给后续家具选型阶段
     furniture_height_m: float = 0.75
     # 坐标变换：先缩放(单位→米)再平移该偏移（米制 world 原点对齐）

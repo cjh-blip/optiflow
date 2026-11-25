@@ -164,11 +164,15 @@ class WorkflowService:
 
     # ------------------------------------------------------------ 确认阶段
     def confirm(self, run_id: str,
-                confirmations: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                confirmations: Optional[Dict[str, Any]] = None,
+                *, allow_existing: bool = False) -> Dict[str, Any]:
         """保存用户确认快照，进入 confirmed。
 
         只允许在 parsed 或更早的 confirmed 上调用：已经选灯/进真机之后再改确认，
         下游产物就不再属于这次确认，必须开新运行，不能原地覆盖。
+
+        allow_existing=True 只给自动流水线用：如果用户已经手工确认，复用那份
+        确认，不覆盖、不抛错；否则自动线程会把整条运行打成 failed。
         """
         payload = dict(confirmations or {})
 
@@ -180,7 +184,7 @@ class WorkflowService:
                 raise ValueError(
                     f"运行 {run_id} 还没解析完，不能确认（当前 {manifest.stage.value}）")
             if manifest.stage is WorkflowStage.CONFIRMED:
-                if manifest.confirmations == payload:
+                if manifest.confirmations == payload or allow_existing:
                     return
                 raise ValueError(
                     f"运行 {run_id} 已确认过；要改确认请开新运行，"

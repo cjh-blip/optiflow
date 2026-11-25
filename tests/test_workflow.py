@@ -109,6 +109,24 @@ def test_confirm_advances_and_rejects_changed_confirmation(tmp_path) -> None:
         service.workflow.confirm(run_id, {"rooms": {"r1": False}})
 
 
+def test_confirm_allow_existing_reuses_manual_confirmation(tmp_path) -> None:
+    """自动流水线不能覆盖用户已落盘的手工确认，也不能因此 fail。"""
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    manual = {"target_lux": 300.0, "confirmation_mode": "manual"}
+    first = service.workflow.confirm(run_id, manual)
+    fp = first["confirmation_fingerprint"]
+
+    again = service.workflow.confirm(
+        run_id,
+        {"target_lux": 500.0, "confirmation_mode": "auto"},
+        allow_existing=True)
+    assert again["stage"] == "confirmed"
+    assert again["confirmation_fingerprint"] == fp
+    assert again["confirmations"] == manual
+
+
 def test_select_after_confirm_records_snapshot(tmp_path) -> None:
     service = _service(tmp_path)
     run_id = _parse(service)
@@ -250,6 +268,24 @@ def test_sync_failed_marks_run_failed_with_reason(tmp_path) -> None:
     })
     assert snap["status"] == "failed"
     assert "QuantityMismatch" in (snap["error"] or "")
+
+
+def test_stale_selection_blocks_inputs_ready_and_real_results(tmp_path) -> None:
+    """选灯过期后，不能配新实测，也不能生成实算输入。"""
+    service = _service(tmp_path)
+    run_id = _parse(service)
+    _wait(service, run_id, until=lambda s: s["stage"] == "parsed")
+    service.workflow.confirm(run_id, {"target_lux": 300.0})
+    service.workflow.select(run_id, {
+        "items": [{"count": 4, "sku": "TEST-36W", "name": "测试面板灯"}],
+    })
+    service.workflow.mark_stale(run_id, "input_changed")
+
+    manifest = service.workflow.get(run_id)
+    with pytest.raises(ValueError, match="stale"):
+        manifest.advance(WorkflowStage.INPUTS_READY)
+    with pytest.raises(ValueError, match="stale"):
+        manifest.record_real_results(actual_count=4)
 
 
 def test_select_external_placements_is_persisted(tmp_path) -> None:
