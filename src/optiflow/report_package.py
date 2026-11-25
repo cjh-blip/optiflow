@@ -254,10 +254,19 @@ def build_report_package(plan: LayoutPlan, task: TaskSpec,
         }
         for key, label, status, missing in UNCOVERED_ITEMS
     ]
+    confirmation_mode = str((task.extra or {}).get("confirmation_mode") or "unknown")
 
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "confirmation": {
+            "mode": confirmation_mode,
+            "human_reviewed": (None if confirmation_mode == "unknown"
+                               else confirmation_mode != "auto"),
+            "note": ("自动确认，未经人工核对" if confirmation_mode == "auto"
+                     else "用户确认" if confirmation_mode == "manual"
+                     else "确认方式未记录"),
+        },
         "rooms": rooms_out,
         "standards_cited": _standards_cited(plan),
         "shortfalls": shortfalls_all,

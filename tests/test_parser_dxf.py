@@ -4,6 +4,11 @@ from pathlib import Path
 from optiflow.adapters.dialux.dxf import ParseConfig, header_insunits_to_units, parse_dxf
 
 
+def test_parse_config_default_ceil_is_not_guessed():
+    """没给层高时不许偷偷写 2.8：宁可让上游要求补填。"""
+    assert ParseConfig().default_ceil_h is None
+
+
 def test_parse_config_roundtrip(tmp_path: Path):
     d = {
         "units": "mm",

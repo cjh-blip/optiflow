@@ -46,11 +46,18 @@ def _pkg(**kw):
 
 def test_top_level_fields_are_stable():
     pkg = _pkg()
-    for key in ("schema_version", "generated_at", "rooms", "standards_cited",
-                "shortfalls", "luminaire", "uncovered", "assumptions",
-                "warnings", "pipeline", "totals"):
+    for key in ("schema_version", "generated_at", "confirmation", "rooms",
+                "standards_cited", "shortfalls", "luminaire", "uncovered",
+                "assumptions", "warnings", "pipeline", "totals"):
         assert key in pkg, f"缺顶层字段 {key}"
     assert pkg["schema_version"] == SCHEMA_VERSION
+
+
+def test_confirmation_mode_is_explicit_in_report():
+    pkg = _pkg(extra={"confirmation_mode": "auto"})
+    assert pkg["confirmation"]["mode"] == "auto"
+    assert pkg["confirmation"]["human_reviewed"] is False
+    assert "未经人工核对" in pkg["confirmation"]["note"]
 
 
 def test_room_shape_has_every_contracted_field():

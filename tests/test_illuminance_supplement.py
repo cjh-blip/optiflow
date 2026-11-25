@@ -27,7 +27,7 @@ NOTCHED = [(0, 0), (6, 0), (6, 3), (3, 3), (3, 6), (0, 6)]
 #: 规整矩形：一盏都不会被剔，用来钉住「不需要补时不补」。
 RECT = [(0, 0), (6, 0), (6, 6), (0, 6)]
 #: 简化矩形（11.9×8.78，层高 4.0），给 U0/不达标断言用。
-#: 注意：208 真图是 17 点轮廓、层高 2.8，不能把这张矩形当成 208 的等价替身。
+#: 注意：208 真图是 17 点轮廓、层高 4.0，不能把这张矩形当成 208 的等价替身。
 BIG = [(0, 0), (11.9, 0), (11.9, 8.78), (0, 8.78)]
 #: 中等房间（10×6 = 60 m²）。目前没用到：实测这个尺寸下算法总能补到达标，
 #: 造不出「不达标」样本，留着备查。
@@ -62,6 +62,26 @@ def test_rectangular_room_needs_no_supplement():
     room = plan.rooms[0]
     assert room.supplement is None
     assert room.layout.count == room.lumen_method_count
+
+
+def test_208_500lx_3000lm_top_up_guard_is_independent_of_default():
+    """固定守住 208 的 500 lx 补灯场景，不能随默认目标改成 300 而静默失效。
+
+    208 真图是 17 点轮廓、4.0 m 层高；500 lx / 3000 lm 下名义 32 盏，
+    先被筛到 26 盏，补灯后实布 34 盏。这条只守补灯 top-up，不是默认样例。
+    """
+    poly_208 = [
+        (11.9, 0.0), (11.9, 8.78), (9.74, 8.78), (9.74, 8.05),
+        (2.55, 8.05), (2.55, 8.78), (0.75, 8.78), (0.75, 8.26),
+        (0.0, 8.26), (0.0, 0.75), (0.75, 0.75), (0.75, 0.0),
+        (7.5, 0.0), (7.5, 0.77), (8.3, 0.77), (8.3, 0.0), (11.9, 0.0),
+    ]
+    room = plan_layout(_task(poly_208, 500.0)).rooms[0]
+    assert room.supplement is not None, "208 在 500 lx 下必须触发补灯"
+    sup = room.supplement
+    assert sup["actual_before"] < sup["nominal_count"]
+    assert sup["rounds"] >= 1
+    assert room.layout.count >= sup["nominal_count"]
 
 
 def test_notched_room_triggers_supplement():
