@@ -470,7 +470,9 @@ def plan_layout(task: TaskSpec, *,
         if report.u0 < room_u0 - 1e-9:
             room_warnings.append(
                 f"均匀度 U0={report.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
-                f"边缘间距推到 {edge_factor:.2f} 仍不达标，需要换更宽配光的灯具"
+                f"边缘间距推到 {edge_factor:.2f} 仍不达标。先查布点：当前 {layout.nx}×{layout.ny} "
+                f"网格实际 {layout.count} 盏，盏数落在网格缺口上会显著拉低 U0；"
+                f"配光是否有责，要等实测 IES，不能先归因于灯不够宽"
             )
         elif relayout is not None:
             over = relayout["illuminance_avg"] / room_target - 1.0
@@ -620,10 +622,10 @@ def plan_layout(task: TaskSpec, *,
                 "gap": round(report.u0 - room_u0, 3),
                 "gap_pct": round((room_u0 - report.u0) / room_u0 * 100.0, 1),
                 "cause": (
-                    f"边缘间距已收到 {edge_factor:.2f} 个格距（常规 0.5），灯数已加到 {count} 盏，"
-                    "U0 仍上不去；继续收边会贴墙，继续加灯也不会更均匀——"
-                    "这是灯具配光角度不够宽，不是灯不够多"),
-                "action": "换半峰角更大的灯具（更宽配光），或改用更密的小功率灯具分点布置",
+                    f"当前 {layout.nx}×{layout.ny} 网格实际布 {layout.count} 盏（名义 {nominal_count} 盏），"
+                    f"边缘间距 {edge_factor:.2f} 个格距；U0 对盏数与网格形状敏感，"
+                    "盏数落在网格缺口上会先拉低均匀度，不能据此判定配光不够宽"),
+                "action": "先补轮廓筛掉的灯、试相邻盏数让网格落满；仍不达标再用厂商 IES 复核配光，不要先换灯",
             })
         # LPD 分两层判：超现行值才算「不合规」，进 shortfalls；
         # 过了现行值但没达到目标值，只是「不够好」，单独记，不抹成不合规。

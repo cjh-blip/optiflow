@@ -153,7 +153,7 @@ def spacing_violation(layout: GridLayout) -> str | None:
     return (
         f"距高比 {layout.shr:.2f} 超过上限 {layout.shr_limit:.2f}"
         f"（最大间距 {layout.max_spacing:.2f} m / 净高 {layout.height:.2f} m）；"
-        f"两灯之间会出现暗带，需要加灯或换更宽的配光"
+        f"两灯之间会出现暗带，先加灯或改布点；配光差异要等实测 IES 才能判"
     )
 
 

@@ -134,13 +134,14 @@ def test_shortfall_reports_metric_actual_target_cause_action():
             assert item["gap"] < 0, "不足项的实际值应该小于目标值"
 
 
-def test_uniformity_shortfall_says_it_is_not_a_lamp_count_problem():
-    """U0 不达标时，原因要指向配光而不是「灯不够多」。"""
+def test_uniformity_shortfall_points_to_layout_before_photometry():
+    """U0 不达标先查网格/盏数；没有实测 IES 时不许把锅直接甩给配光。"""
     plan = plan_layout(_task(BIG, 500.0))
     room = plan.rooms[0]
     u0_items = [s for s in room.shortfalls if s["metric"] == "uniformity_u0"]
     if not u0_items:
         pytest.skip("这份样本的 U0 达标了")
     item = u0_items[0]
-    assert "配光" in item["cause"] or "不够宽" in item["cause"]
-    assert "换半峰角更大的灯具" in item["action"] or "更宽配光" in item["action"]
+    assert "网格" in item["cause"] or "盏数" in item["cause"] or "布点" in item["cause"]
+    assert "换半峰角" not in item["action"]
+    assert "更宽配光" not in item["action"]
