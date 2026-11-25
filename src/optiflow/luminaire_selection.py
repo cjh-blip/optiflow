@@ -7,8 +7,9 @@
 `data/luminaire_index.json` → 报人话错误。**找不到就报错指路，不静默返回空候选**
 ——测评里用户最怕的就是点了按钮什么都不发生。
 
-灯数（count）是选灯的硬前提：选的是「单灯规格」，没有灯数就无法把总光通量摊到单灯。
-缺 count 时直接报错并指向 `plan.light_backcalc`，不用臆造的默认灯数糊过去。
+灯数（count）是选灯的硬前提，而且口径是「图纸给定，不是面积估」：
+目标照度只用于反推单灯光通下限（筛型号）和最终达标判定；N 不参与重算。
+缺 count 时直接报错并指向 `plan.light_backcalc`，不用臆造面积反算的灯数糊过去。
 """
 from __future__ import annotations
 
