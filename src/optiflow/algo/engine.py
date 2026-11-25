@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..ir import Fixture, Metric, Point, TaskSpec
 from ..geometry import point_in_polygon
+from ..u0_calibration import calibration_assumption, calibration_metric_status
 from .layout import (
     DEFAULT_EDGE_FACTOR,
     DEFAULT_SHR_LIMIT,
@@ -490,10 +491,10 @@ def plan_layout(task: TaskSpec, *,
                     f"；另把 {local_bump['from']} 盏补到 {local_bump['to']} 盏补满网格，"
                     f"U0 {local_bump['base_u0']:.2f}→{local_bump['u0']:.2f}")
             room_warnings.append(
-                f"均匀度 U0={report.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
+                f"算法口径下均匀度 U0={report.u0:.2f} 低于要求 {room_u0:.2f}；已把灯数试到 {count} 盏、"
                 f"边缘间距推到 {edge_factor:.2f} 仍不达标{bump_note}。先查布点：当前 "
                 f"{layout.nx}×{layout.ny} 网格实际 {layout.count} 盏，盏数落在网格缺口上会显著"
-                f"拉低 U0；配光是否有责，要等实测 IES，不能先归因于灯不够宽"
+                f"拉低 U0；不能据此判定设计不达标；配光是否有责，要等实测 IES"
             )
         elif relayout is not None:
             over = relayout["illuminance_avg"] / room_target - 1.0
@@ -643,10 +644,11 @@ def plan_layout(task: TaskSpec, *,
                 "gap": round(report.u0 - room_u0, 3),
                 "gap_pct": round((room_u0 - report.u0) / room_u0 * 100.0, 1),
                 "cause": (
-                    f"当前 {layout.nx}×{layout.ny} 网格实际布 {layout.count} 盏（名义 {nominal_count} 盏），"
-                    f"边缘间距 {edge_factor:.2f} 个格距；U0 对盏数与网格形状敏感，"
-                    "盏数落在网格缺口上会先拉低均匀度，不能据此判定配光不够宽"),
-                "action": "先补轮廓筛掉的灯、试相邻盏数让网格落满；仍不达标再用厂商 IES 复核配光，不要先换灯",
+                    f"算法口径下不达标：当前 {layout.nx}×{layout.ny} 网格实际布 {layout.count} 盏"
+                    f"（名义 {nominal_count} 盏），边缘间距 {edge_factor:.2f} 个格距；"
+                    "U0 对盏数与网格形状敏感，盏数落在网格缺口上会先拉低均匀度；"
+                    "不能据此判定设计不达标，也不能据此判定配光不够宽"),
+                "action": "先补轮廓筛掉的灯、试相邻盏数让网格落满；仍不达标再用厂商 IES 复核配光；不能把算法口径写成设计结论",
             })
         # LPD 分两层判：超现行值才算「不合规」，进 shortfalls；
         # 过了现行值但没达到目标值，只是「不够好」，单独记，不抹成不合规。
@@ -715,6 +717,9 @@ def plan_layout(task: TaskSpec, *,
                 metric_status[_name] = "not_in_standard"
             else:
                 metric_status[_name] = "computed"
+        # U0 是算法口径，校准只覆盖一个 DIALux 同构样本；把这个状态显式带出去，
+        # 避免报告把「算法口径下不达标」写成「设计不达标」。
+        metric_status["uniformity_u0_calibration"] = calibration_metric_status()
 
         rooms.append(RoomPlan(
             space_id=space.id, area=area, room_index=k, utilization_factor=uf,
@@ -770,10 +775,7 @@ def plan_layout(task: TaskSpec, *,
         "illuminance_direct_avg 是仅直射、初始光通量的值，两者口径不同，不可直接相减"
     )
     assumptions.append(f"均匀度按 {spacing} m 网格、距墙 {margin} m 边距采样")
-    assumptions.append(
-        "U0 是【逐点法仅直射】算出来的，不含墙面二次反射；二次反射会先照亮最暗的角落，"
-        "所以真实 U0 只会比它更高——拿它当设计门槛是偏保守的"
-    )
+    assumptions.append(calibration_assumption())
     assumptions.append(
         "边缘间距因子：" + "、".join(
             f"{r.space_id}={r.edge_factor:.2f}" for r in rooms

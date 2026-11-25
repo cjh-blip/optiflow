@@ -142,6 +142,8 @@ def test_uniformity_shortfall_points_to_layout_before_photometry():
     if not u0_items:
         pytest.skip("这份样本的 U0 达标了")
     item = u0_items[0]
+    assert "算法口径" in item["cause"]
+    assert "设计不达标" not in item["cause"]
     assert "网格" in item["cause"] or "盏数" in item["cause"] or "布点" in item["cause"]
     assert "换半峰角" not in item["action"]
     assert "更宽配光" not in item["action"]

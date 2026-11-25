@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from datetime import datetime, timezone
@@ -49,6 +50,9 @@ SCHEMA_VERSION = 2
 
 #: 业务根下的运行目录名。
 RUNS_DIR = "runs"
+
+#: 给定灯位重复坐标阈值（米）。小于它按叠点处理，不允许静默通过。
+DUPLICATE_POSITION_TOLERANCE_M = 0.05
 
 #: 每个运行目录里的清单文件名。
 MANIFEST_NAME = "manifest.json"
@@ -238,6 +242,29 @@ class SelectionSnapshot(BaseModel):
             for i, p in enumerate(self.placements, start=1):
                 if len(p.rotation) != 3:
                     raise ValueError(f"第 {i} 个灯位的 rotation 必须是 3 个数：{p.rotation}")
+            # 叠点检测：30 个 DXF 圆实体可能只有 16 个唯一圆心。若直接按 30 个
+            # 实体布灯，实际只走 16 个点，U0 会被输入本身拉低，不能再怪算法。
+            duplicates = []
+            for i in range(len(self.placements)):
+                a = self.placements[i]
+                for j in range(i + 1, len(self.placements)):
+                    b = self.placements[j]
+                    # 按平面坐标判叠点：z 缺省时不能把两颗同 xy 的灯当成不同位置；
+                    # 照明平面里同一 xy 就是同一落点。
+                    distance = math.hypot(a.x - b.x, a.y - b.y)
+                    if distance < DUPLICATE_POSITION_TOLERANCE_M:
+                        duplicates.append((i + 1, j + 1, distance, a, b))
+            if duplicates:
+                detail = "；".join(
+                    f"第 {i} 与第 {j} 个 "
+                    f"({a.x:.3f},{a.y:.3f},{0.0 if a.z is None else a.z:.3f})"
+                    f"~({b.x:.3f},{b.y:.3f},{0.0 if b.z is None else b.z:.3f})"
+                    f" 距离 {d:.3f} m"
+                    for i, j, d, a, b in duplicates)
+                raise ValueError(
+                    f"给定灯位有 {len(duplicates)} 对重复坐标（阈值 "
+                    f"{DUPLICATE_POSITION_TOLERANCE_M:.2f} m）：{detail}；"
+                    "叠点会让实际灯数少于选灯数，U0 失真，请先去重或合并数量")
         elif self.placements:
             raise ValueError("layout_source=algorithm 时不应带 placements；"
                              "外部灯位请显式传 layout_source=external")
