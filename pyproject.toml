@@ -2,6 +2,8 @@
 name = "optiflow"
 version = "0.0.1"
 description = "光枢 / OptiFlow — 光学软件统一平台"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.0",
@@ -18,7 +20,8 @@ docx-report = ["pypandoc_binary>=1.11"]
 xlsx = ["pandas>=2.2", "openpyxl>=3.1"]
 
 [build-system]
-requires = ["setuptools>=68"]
+# >=77：PEP 639 的 license = "SPDX" / license-files 从 77 起才认，低版本会报错
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
