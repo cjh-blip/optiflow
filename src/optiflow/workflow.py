@@ -30,6 +30,7 @@ from .run_manifest import (
     ManifestStore,
     QuantityMismatch,
     RunManifest,
+    STAGE_ORDER,
     SelectionSnapshot,
     WorkflowStage,
     fingerprint_of,
@@ -90,6 +91,58 @@ class WorkflowService:
         with self._lock:
             self.store.save(manifest)
         return manifest
+
+    def record_action(
+        self,
+        run_id: str,
+        *,
+        stage: str | WorkflowStage | None = None,
+        note: str = "",
+        artifacts: Optional[List[Dict[str, Any]]] = None,
+        details: Optional[Dict[str, Any]] = None,
+        receipt: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """同步动作落账：阶段只前进、产物同名不覆盖、回执照写。
+
+        为什么需要它：``/api/parse`` 这类同步动作不经过 ``start_parse`` 的后台
+        线程，但界面要拿同一个 run_id 与 manifest_stage。阶段推进和证据登记
+        仍归清单，不能由 HTTP 层自己拼一个状态。
+
+        - ``stage`` 只接受七阶段之一；同阶段或更早的阶段是幂等 no-op。
+        - 同名产物已登记时跳过（重复点击不报错，也不换文件）。
+        - 终态运行不再落任何新证据；调用方应先开新运行。
+        """
+        target = WorkflowStage(stage) if isinstance(stage, str) else stage
+
+        def apply(manifest: RunManifest) -> None:
+            if manifest.terminal:
+                return
+            if target is not None and \
+                    STAGE_ORDER.index(target) > STAGE_ORDER.index(manifest.stage):
+                manifest.advance(target, note or f"动作推进到 {target.value}")
+            if details:
+                manifest.details.update(details)
+            for item in artifacts or []:
+                key = str(item.get("key") or "").strip()
+                path = item.get("path")
+                if not key or not path:
+                    continue
+                if manifest.artifact(key) is not None:
+                    continue
+                manifest.add_artifact(
+                    key, path,
+                    source=item.get("source") or "other",
+                    step=str(item.get("step") or ""),
+                )
+            if receipt:
+                manifest.record_receipt(
+                    str(receipt.get("action") or "action"),
+                    bool(receipt.get("ok")),
+                    str(receipt.get("detail") or ""),
+                    raw=dict(receipt.get("raw") or {}),
+                )
+
+        return self._mutate(run_id, apply).to_dict()
 
     # ------------------------------------------------------------ 解析阶段
     def start_parse(self, project_id: str, dxf_path: str | Path, *,
