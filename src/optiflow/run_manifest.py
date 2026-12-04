@@ -357,6 +357,37 @@ class RunManifest(BaseModel):
             self.status = RunStatus.RUNNING
             self._event("status", RunStatus.RUNNING.value)
 
+    def begin_activity(self, action: str = "", job_id: str = "") -> None:
+        """一个动作为始：标回 RUNNING，并留一个在途标记。
+
+        为什么要留标记：RUNNING → READY 是由动作**自己收尾**时写的。
+        进程要是死在动作中间，就没人来收尾——重启后只看状态会把它当成「就绪」，
+        而事实上半个动作没收尾（2026-12-03 的坑，12-04 补）。
+        """
+        if self.terminal:
+            return
+        if self.status in (RunStatus.QUEUED, RunStatus.READY):
+            self.status = RunStatus.RUNNING
+            self._event("status", RunStatus.RUNNING.value,
+                        f"开始动作：{action or '未命名'}")
+        if self.started_at is None:
+            self.started_at = time.time()
+        self.details["activity"] = {
+            "action": action, "job_id": job_id,
+            "started_at": _now().isoformat(),
+        }
+        self._touch()
+
+    def end_activity(self, note: str = "") -> None:
+        """动作收尾（成功失败都算）：清在途标记；没在跑就回 READY。"""
+        if self.terminal:
+            return
+        self.details.pop("activity", None)
+        if self.status is RunStatus.RUNNING:
+            self.status = RunStatus.READY
+            self._event("status", RunStatus.READY.value, note or "动作收尾，等待下一步")
+        self._touch()
+
     def advance(self, stage: WorkflowStage, note: str = "") -> None:
         """向前推进业务阶段。跳步允许，回退与重复不允许。"""
         if self.terminal:
@@ -759,7 +790,12 @@ class ManifestStore:
                          else current_process_started_at())
         touched: List[str] = []
         for manifest in self.list():
-            if manifest.status not in IN_FLIGHT_STATUSES:
+            # READY 却还留着在途标记 = 收尾没写完（或动作没回来）。
+            # 正常路径不会出现：begin_activity 把状态标成 RUNNING，死在动作中间
+            # 会走上面那条「在途」分支；这里守的是半截写入与旧数据。
+            stuck = manifest.status is RunStatus.READY and bool(
+                (manifest.details or {}).get("activity"))
+            if manifest.status not in IN_FLIGHT_STATUSES and not stuck:
                 continue
             started = (manifest.started_at if manifest.started_at is not None
                        else manifest.created_at.timestamp())
@@ -768,10 +804,15 @@ class ManifestStore:
                 same_process = False
             if same_process:
                 continue
-            reason = (
-                "pid 复用：记录开始时间早于当前进程启动，按上一次运行中断处理"
-                if manifest.pid == me else
-                "上一次运行中断（进程已退出），这不是最终结果")
+            if stuck:
+                activity = (manifest.details or {}).get("activity") or {}
+                reason = (f"上一次动作「{activity.get('action') or '未知'}」没有收尾"
+                          "（进程已退出），这不是最终结果")
+            else:
+                reason = (
+                    "pid 复用：记录开始时间早于当前进程启动，按上一次运行中断处理"
+                    if manifest.pid == me else
+                    "上一次运行中断（进程已退出），这不是最终结果")
             manifest.interrupt(reason)
             try:
                 self.save(manifest)

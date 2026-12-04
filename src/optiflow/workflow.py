@@ -353,6 +353,21 @@ class WorkflowService:
 
         return self._mutate(run_id, apply).to_dict()
 
+    def begin_activity(self, run_id: str, action: str = "",
+                       job_id: str = "") -> Dict[str, Any]:
+        """动作开始：标回 RUNNING + 留「在途」标记（死在中间时重启能认出来）。"""
+        def apply(manifest: RunManifest) -> None:
+            manifest.begin_activity(action, job_id)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    def end_activity(self, run_id: str, note: str = "") -> Dict[str, Any]:
+        """动作收尾：清标记，没在跑就回 READY。"""
+        def apply(manifest: RunManifest) -> None:
+            manifest.end_activity(note)
+
+        return self._mutate(run_id, apply).to_dict()
+
     def mark_stale(self, run_id: str, reason: str) -> Dict[str, Any]:
         def apply(manifest: RunManifest) -> None:
             manifest.mark_stale(reason)

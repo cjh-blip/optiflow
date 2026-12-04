@@ -464,3 +464,58 @@ def test_ready_is_not_reaped_as_interrupted() -> None:
     from optiflow.run_manifest import IN_FLIGHT_STATUSES
 
     assert RunStatus.READY not in IN_FLIGHT_STATUSES
+
+
+# ---------------------------------------------------------------- 动作在途标记
+
+def test_activity_marks_running_then_settles_ready(tmp_path) -> None:
+    """动作开始标 RUNNING、收尾回 READY——中间留痕，死了能认出来。"""
+    manifest = _ready_with_selection(tmp_path)
+    manifest.advance(WorkflowStage.INPUTS_READY)
+    assert manifest.status is RunStatus.READY
+
+    manifest.begin_activity("place_luminaire_at", "run-x")
+    assert manifest.status is RunStatus.RUNNING
+    assert manifest.details["activity"]["action"] == "place_luminaire_at"
+
+    manifest.end_activity("落灯收尾")
+    assert manifest.status is RunStatus.READY
+    assert "activity" not in manifest.details
+
+
+def test_reap_marks_ready_with_leftover_activity_interrupted(tmp_path) -> None:
+    """READY 却还留着在途标记 = 收尾只写了一半，重启要认成中断。
+
+    正常路径不会到这儿（begin_activity 会把状态标成 RUNNING，死在动作中间
+    走的是「在途」那条）；这里守的是半截写入与旧数据——别把它当「就绪」。
+    """
+    store = ManifestStore(tmp_path)
+    stuck = _manifest("run-stuck", pid=999_999)
+    stuck.mark_running()
+    stuck.advance(WorkflowStage.PARSED)
+    stuck.advance(WorkflowStage.CONFIRMED)
+    stuck.advance(WorkflowStage.INPUTS_READY)
+    stuck.begin_activity("place_luminaire_at", "run-stuck")
+    stuck.details["activity"]["started_at"] = "2026-12-04T00:00:00+00:00"
+    stuck.status = RunStatus.READY          # 模拟「状态写了、标记没清掉」的半截收尾
+    store.save(stuck)
+
+    touched = store.reap_interrupted(pid=os.getpid())
+    assert touched == ["run-stuck"]
+    loaded = store.load("run-stuck")
+    assert loaded.status is RunStatus.INTERRUPTED
+    assert "没有收尾" in (loaded.error or "")
+
+
+def test_reap_leaves_clean_ready_alone(tmp_path) -> None:
+    """干净的 READY（没有在途标记）不该被重启对账动。"""
+    store = ManifestStore(tmp_path)
+    idle = _manifest("run-idle", pid=999_999)
+    idle.mark_running()
+    idle.advance(WorkflowStage.PARSED)
+    idle.advance(WorkflowStage.CONFIRMED)
+    idle.advance(WorkflowStage.INPUTS_READY)
+    store.save(idle)
+
+    assert store.reap_interrupted(pid=os.getpid()) == []
+    assert store.load("run-idle").status is RunStatus.READY
