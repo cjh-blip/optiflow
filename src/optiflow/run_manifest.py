@@ -92,12 +92,17 @@ class RunStatus(str, Enum):
 
     QUEUED = "queued"
     RUNNING = "running"
+    #: 本轮已就绪、没有活动任务，等人决定下一步（停在 inputs_ready 之后的状态）。
+    #: 不是终态：还能继续往前（选灯 → 真机 → 交付）。
+    READY = "ready"
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
 
 
+#: 还在途中的状态——只有这两个会在重启时被认成 interrupted。
+#: READY 故意不在这里：它是「做完了、等你」，重启后不该被标成中断。
 IN_FLIGHT_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
 TERMINAL_STATUSES = frozenset({
     RunStatus.DONE, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED,
@@ -367,6 +372,10 @@ class RunManifest(BaseModel):
                 "不能推进到 inputs_ready；请重新选灯或开新运行")
         if stage is WorkflowStage.DELIVERED:
             self._require_real_evidence()
+            # 同源检查放在 advance 里，而不是只放 deliver()：壳可以不经 deliver()
+            # 直接推进阶段（`record_action(stage="delivered")`），
+            # 只守 deliver() 等于给这条路留了个后门。
+            self._require_evo_pairs_with_report()
         if self.status is RunStatus.QUEUED:
             self.status = RunStatus.RUNNING
             self._event("status", RunStatus.RUNNING.value)
@@ -375,6 +384,16 @@ class RunManifest(BaseModel):
         if stage is WorkflowStage.DELIVERED:
             self.status = RunStatus.DONE
             self._event("status", RunStatus.DONE.value, "已交付")
+        elif stage is WorkflowStage.INPUTS_READY:
+            # 「本轮做完了、没在跑、等你下一步」——流水线这一段到此为止，
+            # 后面要么进真机、要么等人决定。以前没有这个词，只能一直叫 running，
+            # 界面就一直显示「运行中 · 65%」，5 分钟 10 分钟都不变。
+            self.status = RunStatus.READY
+            self._event("status", RunStatus.READY.value, "本轮已就绪，无活动任务")
+        elif self.status is RunStatus.READY:
+            # 从 READY 继续往前（比如开始算读数）：又有活动任务了。
+            self.status = RunStatus.RUNNING
+            self._event("status", RunStatus.RUNNING.value, "继续下一步")
 
     def add_artifact(self, key: str, path: str | Path, *,
                      source: ArtifactSource = "other", step: str = "",
@@ -449,18 +468,30 @@ class RunManifest(BaseModel):
             raise ValueError(
                 "delivered 只能由 dialux_report 触发：没有非 stale 的 DIALux 实算产物")
 
+    def _artifacts_by_source(self, source: str) -> List[ArtifactRef]:
+        """按**来源**找产物，不认 key。
+
+        key 是「这东西在这份包里叫什么」，source 是「它从哪来」。同一件事在不同壳里
+        叫过 `dialux_report` 和 `dialux_report_pdf`——按 key 找的结果不是报错，
+        而是**配对校验永远找不到、静默放过**（2026-12-03 展示层核出来的）。
+        """
+        return [r for r in self.artifacts if r.source == source]
+
     def _require_evo_pairs_with_report(self) -> None:
         """最终 .evo 与实算 PDF 必须同属一次运行。
 
         只登记了 PDF 而没登记 .evo 不算错（有些流程只回读报表），
         但**两个都在**时必须都非 stale——否则就是把「旧工程的坐标」
         配上「新报表的数字」，报告里每个数都对不上那张图。
+
+        按 source 找而不是按 key：key 是壳起的名字，会漂；
+        `dialux_report` / `dialux_project` 才是这两个产物的来源口径。
         """
-        report = self.artifact("dialux_report")
-        project = self.artifact("dialux_evo")
-        if report is None or project is None:
+        reports = self._artifacts_by_source("dialux_report")
+        projects = self._artifacts_by_source("dialux_project")
+        if not reports or not projects:
             return
-        stale = [r.key for r in (report, project) if r.stale]
+        stale = [r.key for r in (*reports, *projects) if r.stale]
         if stale:
             raise ValueError(
                 f"最终工程与实算报表不同源：{stale} 已 stale，不能一起交付")

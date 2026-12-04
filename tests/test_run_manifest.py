@@ -377,6 +377,36 @@ def test_deliver_refused_when_evo_is_stale(tmp_path) -> None:
         manifest.deliver()
 
 
+def test_evo_pairing_matches_by_source_not_key(tmp_path) -> None:
+    """壳给产物起的 key 会漂（`dialux_report` vs `dialux_report_pdf`）。
+
+    配对校验必须按 source 找，否则「旧工程配新报表」这道闸永远看不到工程，
+    静默放过——2026-12-03 展示层核出来的原样。
+    """
+    manifest = _ready_with_selection(tmp_path)
+    manifest.record_real_results(actual_count=4)          # 只走到实算，先不登记产物
+    manifest.add_artifact("dialux_report_pdf", _add_file(tmp_path, "r.pdf"),
+                          source="dialux_report", step="readout")
+    manifest.add_artifact("208_final.evo", _add_file(tmp_path, "208.evo"),
+                          source="dialux_project", step="deliver")
+    manifest.artifact("208_final.evo").stale = True
+
+    with pytest.raises(ValueError, match="不同源"):
+        manifest.advance(WorkflowStage.DELIVERED)
+
+
+def test_evo_pairing_passes_when_keys_differ_but_sources_fresh(tmp_path) -> None:
+    """key 不同但两个来源都在、都不 stale —— 必须放行（不能因为名字不认识就拦）。"""
+    manifest = _ready_with_selection(tmp_path)
+    manifest.record_real_results(actual_count=4)
+    manifest.add_artifact("dialux_report_pdf", _add_file(tmp_path, "r.pdf"),
+                          source="dialux_report", step="readout")
+    manifest.add_artifact("208_final.evo", _add_file(tmp_path, "208.evo"),
+                          source="dialux_project", step="deliver")
+    manifest.advance(WorkflowStage.DELIVERED)
+    assert manifest.stage is WorkflowStage.DELIVERED
+
+
 def test_stale_luminaire_marks_evo_stale_too(tmp_path) -> None:
     """换灯后最终工程也失效：它承载的是旧灯具。
 
@@ -405,3 +435,32 @@ def test_report_only_delivery_still_allowed(tmp_path) -> None:
     manifest.deliver()
     assert manifest.stage is WorkflowStage.DELIVERED
     assert manifest.artifact("dialux_evo") is None
+
+
+# ---------------------------------------------------------------- 静止态 READY
+
+def test_inputs_ready_settles_to_ready(tmp_path) -> None:
+    """流水线这一段做完要有个「没在跑」的状态。
+
+    界面 2026-12-03 走查：run 停在 inputs_ready，status 仍是 running，
+    一直显示「运行中 · 65%」，5 分钟 10 分钟都不变。语义缺口在清单这边。
+    """
+    manifest = _ready_with_selection(tmp_path)      # 跑到 selected
+    manifest.advance(WorkflowStage.INPUTS_READY)
+    assert manifest.status is RunStatus.READY, manifest.status
+    assert manifest.terminal is False, "READY 不是终态，后面还要进真机/交付"
+
+
+def test_ready_run_can_continue(tmp_path) -> None:
+    """从 READY 继续往前时，又变回 running（有活动任务）。"""
+    manifest = _ready_with_selection(tmp_path)
+    manifest.advance(WorkflowStage.INPUTS_READY)
+    manifest.advance(WorkflowStage.REAL_RESULTS)
+    assert manifest.status is RunStatus.RUNNING, manifest.status
+
+
+def test_ready_is_not_reaped_as_interrupted() -> None:
+    """READY 是「做完了、等你」，重启不该被认成中断。"""
+    from optiflow.run_manifest import IN_FLIGHT_STATUSES
+
+    assert RunStatus.READY not in IN_FLIGHT_STATUSES
