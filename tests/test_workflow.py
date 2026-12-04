@@ -250,7 +250,9 @@ def test_attach_job_then_sync_done_advances_inputs_ready(tmp_path) -> None:
         "job_id": "job-test", "status": "done", "stage": "done",
         "percent": 100.0, "message": "流水线完成",
     })
-    assert snap["status"] == "running"
+    # 流水线跑完 = 本轮没活动任务了 → ready（2026-12-03 新增的静止态）。
+    # 以前这里断言 running，界面因此一直显示「运行中 · 65%」。
+    assert snap["status"] == "ready"
     assert snap["stage"] == "inputs_ready"
     assert any(r["action"] == "pipeline" and r["ok"] for r in snap["receipts"])
 
