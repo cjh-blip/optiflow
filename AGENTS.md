@@ -39,15 +39,17 @@
 
 ## 当前状态与下一步
 
-状态表见 `README.md`「阶段状态」；近期闭环（2026-10-08/09）：
-结果包抽取器（2 页/29 页版全字段）、DXF 导入（评价点①）、STF 默认 GBK、CAD 真实轮廓直通布灯链。
-下一步：报告组装器（评价点④）。
+**阶段状态只在 `README.md`「阶段状态」表里，本文件不复述。**
+（2026-12-07 收口：原先这段停在 10-08，还写着「下一步：报告组装器」，
+而 README 里报告组装器已完成，两边打架。）
+
+跨仓的现役状态、待办与最近三天记录看 `D:\homework\optiflow-app\dev-state.md`。
 
 ## 协作体系（现役）
 
-- **DSH 桌面版**（DeepSeek Harness）：Windows 侧真机任务执行体，模型 `deepseek-v4-flash`
-  （配置在 `~/.dsh/settings.yaml` 的 `agent-default-model`）。
-- **Hanako**：Mac 侧开发、决策与交接区协调。
+- **DSH 桌面版**（DeepSeek Harness）：Windows 侧长编码与真机驱动（DIALux UIA）。
+- **Hanako**：Windows 侧统筹、文档、协调与代码改动；Mac 侧负责 main 合入与发布。
+  （2026-12-07 更正：旧写「Hanako：Mac 侧开发」，与 2026-10-28 的分工改定不符。）
 - 本仓历史：P0 骨架期由 AI 助手执笔，P1 起转入 DSH/多体协作。
 - 权限边界与体系沿革见 `docs/agent-spec.md`；本文件是协作体系的唯一真身。
 
