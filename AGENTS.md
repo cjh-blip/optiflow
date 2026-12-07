@@ -48,6 +48,7 @@
 ## 协作体系（现役）
 
 - **DSH 桌面版**（DeepSeek Harness）：Windows 侧长编码与真机驱动（DIALux UIA）。
+  模型配在 `~/.dsh/settings.yaml`，型号随供应商换（不在此钉死）。
 - **Hanako**：Windows 侧统筹、文档、协调与代码改动；Mac 侧负责 main 合入与发布。
   （2026-12-07 更正：旧写「Hanako：Mac 侧开发」，与 2026-10-28 的分工改定不符。）
 - 本仓历史：P0 骨架期由 AI 助手执笔，P1 起转入 DSH/多体协作。
