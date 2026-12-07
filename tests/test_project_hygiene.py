@@ -27,11 +27,15 @@ def test_agents_no_plan_mode_str():
 
     2026-09-05 换代：原断言要求 AGENTS.md 必须含「claude 子员工」，那是已停用的体系，
     继续钉死会把废弃事实永久锁在文档里。改为断言现役体系关键词。
+
+    2026-12-07 再修：原断言钉死模型名 deepseek-v4-flash。型号会随供应商/套餐换
+    （现役已有 deepseek-flash、qwen3.8-flash 两条在跑），钉死等于把过期事实锁回文档，
+    与上一条同一个道理。改为断言「模型在哪配」有交代。
     """
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     assert "Plan 模式" not in text, "不应含「Plan 模式」字样"
     assert "DSH" in text, "应声明现役执行体系 DSH"
-    assert "deepseek-v4-flash" in text, "应写明现役模型"
+    assert "settings.yaml" in text, "应写明模型在哪配（不钉具体型号）"
 
 
 def test_agentspec_points_to_agents_md():
