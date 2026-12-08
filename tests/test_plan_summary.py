@@ -158,6 +158,8 @@ def test_summarize_ir_is_pure_entry_and_agrees_with_plan():
 # 判据三条：形状规整（面积/凸包 ≥ 0.95）**且** 可建面（面积/外框 ≥ 0.90，因为计算面只能按
 # 外接矩形建）**且** 大（≥ 3.0 m²，两侧各 50% 是模糊带）；`purpose` 是给未来的模型 API 留的
 # 缝，认得就压过几何，不认得就问、不落回几何。
+# 2026-12-08 再拍：**用途识别与房间识别都是拓展**，缺省路径不许依赖它们；圆桌这类「规整但
+# 建不成面」的一律**问人**（「圆桌如果是会议桌，问我」），既不许默默判点，也不许默默盖矩形。
 # 全部按**行为**断言（哪一面、理由说不说形状/用途、问句带不带编号），不钉常量本身。
 
 def _rect(w, h):
@@ -201,25 +203,42 @@ def test_evaluation_mode_large_regular_blocks_are_surfaces():
     assert "5.32" in mid["reason"]
 
 
-def test_evaluation_mode_round_table_is_point_because_a_face_must_be_a_rectangle():
+def test_evaluation_mode_round_table_asks_because_a_face_must_be_a_rectangle():
     """16 边形圆桌 ≈7 m²：形状规整（凸包 100%），但**建不成面**——计算面只能按外接矩形建
     （多边形顶点只读，2026-12-07 实测），一个圆的外接矩形会多盖约 23% 的空气，算出来的 Ē/U₀
-    不是这张桌的。理由要说「外形不是矩形」，不能说不规整（它挺规整的）。"""
-    got = evaluation_mode({"polygon": _ngon_circle(7.0)})
-    assert got["mode"] == "point"
+    不是这张桌的。
+
+    2026-12-08 用户拍定：「圆桌如果是会议桌，问我」。所以这里**不再默默判点**——圆桌恰恰最
+    可能是讨论桌，替它决定「不看均匀度」等于把用户最在意的那类桌子判掉；也不替它盖矩形。
+    问句要说清多盖多少空气，两个选项要能直接选。
+    """
+    got = evaluation_mode({"name": "LINEARC_020", "polygon": _ngon_circle(7.0)})
+    assert got["mode"] == "ask"
+    assert got["purpose_confirmed"] is False             # 还没问，怎么知道用途
+    assert "LINEARC_020" in got["question"] and "开会/讨论" in got["question"]
+    assert "占外框 77%" in got["question"] and "多盖约 23%" in got["question"]
+    assert len(got["options"]) == 2
+    assert "外接矩形" in got["options"][0] and "U₀" in got["options"][0]
+    assert "计算点" in got["options"][1]
     assert "外形不是矩形" in got["reason"]
-    assert "占凸包 100%" in got["reason"] and "占外框 77%" in got["reason"]
-    assert "多盖约 23%" in got["reason"]
     assert "不规整" not in got["reason"]           # 规整但不可建，两件事
 
 
-def test_evaluation_mode_triangle_is_point_by_buildability():
-    """三角桌 5.2 m²：凸包就是它自己（100%），外框只有 50% → 建面会盖一半空气 → 计算点。"""
+def test_evaluation_mode_triangle_asks_by_buildability():
+    """三角桌 5.2 m²：凸包就是它自己（100%），外框只有 50% → 建面会盖一半空气 → 问人。
+    与圆桌同一条路：不默默判点、也不默默按矩形建。"""
     got = evaluation_mode({"polygon": [(0.0, 0.0), (4.0, 0.0), (0.0, 2.6)]})
+    assert got["mode"] == "ask"
+    assert "占外框 50%" in got["question"]
+    assert "多盖约 50%" in got["question"]
+
+
+def test_evaluation_mode_small_round_table_is_still_point():
+    """只有 1.5 m² 的小圆几：建不成面是真，可它小到连大小那一关都过不去——问「是不是会议桌」
+    只是噪音，直接判点。这是「问人」的边界，别让每个圆凳都弹一个对话框。"""
+    got = evaluation_mode({"polygon": _ngon_circle(1.5)})
     assert got["mode"] == "point"
-    assert "外形不是矩形" in got["reason"]
-    assert "占外框 50%" in got["reason"]
-    assert "多盖约 50%" in got["reason"]
+    assert "不到模糊带下沿" in got["reason"]
 
 
 def test_evaluation_mode_small_regular_block_is_point():
