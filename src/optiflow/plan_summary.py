@@ -102,6 +102,10 @@ def _bbox(polygon: Any) -> list:
 # 不重要，不用死板。具体每张桌子什么用途可以交给后期，软件里接一个大模型 API 来识别用户
 # 需求。」补一句：「如果不能明确判断，那就问用户，提供这一个容错的空间。国标中也有不同的
 # 标准，比如说视频会议室，然后会议室这些标准都不同。」
+# 2026-12-08 再拍一次边界：**模型识别用途、甚至识别房间都是拓展功能，不是核心**——用户会
+# 直接把建好的房间、摆好的家具和大致定下的灯位给进来，本工具只负责布灯与合规核算。所以
+# `purpose` 只能是**可选**输入，缺省路径（没有它）必须自己走完整：问人，或者按几何判。
+#
 # 所以本函数给**三种**结论：计算面 / 计算点 / **问用户**。第三种是用户要的容错，不是失败：
 # 用途选错就等于套错一套国标，报告却照样「看起来合规」，这种错没人会发现。
 
@@ -169,6 +173,20 @@ BUILD_ASK_OPTIONS = (
     "按计算点评估（只报该点照度）",
     "接受外接矩形建面",
 )
+
+
+def _build_options(bbox_fill: float) -> list:
+    """「用途不知道 ＋ 外形建不出面」那一路的两个答案（圆桌、三角桌）。
+
+    与 `BUILD_ASK_OPTIONS` 不是一个场景，所以不是同一句话：那边用途已经确知（调用方说这是
+    会议桌），只剩「建面还是判点」一个决定；这边用户要**同时**决定两件事，所以把「多盖多少
+    空气」写进选项本身——只说「接受外接矩形」等于让他闭着眼签字。
+    """
+    cover = f"{1 - bbox_fill:.0%}" if bbox_fill > 0 else "相当大一部分"
+    return [
+        f"开会/讨论用：接受外接矩形建面，报 Ē 与 U₀（会多盖约 {cover} 桌外区域，数偏保守）",
+        "不是（或不接受矩形面）：按计算点评估，只报该点照度，不报均匀度",
+    ]
 
 
 def _purpose_mode(purpose: Any) -> Optional[str]:
@@ -276,10 +294,14 @@ def _shape_verdict(area: float, polygon: list) -> tuple:
 
 def _geometry_verdict(area: float, shape: str, shape_why: str,
                       bbox_fill: float) -> tuple:
-    """几何能定的部分：(mode, 人话)。mode 只可能是 surface / point / ask。
+    """几何能定的部分：(mode, 人话, ask_kind)。mode 只可能是 surface / point / ask。
 
     三条判据按顺序：**规整**（凸包比，见 `REGULAR_HULL_MIN`）→ **可建**（外框比，见
     `REGULAR_BBOX_MIN`）→ **够大**（`AREA_MIN_M2` 与它两侧的模糊带）。
+
+    `ask_kind` 只在 mode == "ask" 时有值，告诉调用方该问哪一句：`"build"` 问「是不是会议桌
+    ＋要不要接受矩形建面」、`"size"` 问大小、`"shape"` 问是不是一整块、`"unknown"` 是没有
+    轮廓。三种 ask 混成一句话是不行的：圆桌不是「说不准算不算大」，它很确定就是一张圆桌。
     """
     lo, hi = AMBIGUOUS_AREA_BAND_M2
     area_txt = f"{area:.2f}"
@@ -288,34 +310,36 @@ def _geometry_verdict(area: float, shape: str, shape_why: str,
         # 形状不规整是**硬结论**：不论多大，都不是一块整桌。理由只怪形状，不怪大小。
         if area < lo:
             return "point", (f"形状不规整（{shape_why}），面积 {area_txt} m² 也小："
-                             "只报 E，不报均匀度")
+                             "只报 E，不报均匀度"), None
         return "point", (f"面积 {area_txt} m² 够大，但形状不规整（{shape_why}）："
-                         "不是一块整桌，只报 E，不报均匀度")
+                         "不是一块整桌，只报 E，不报均匀度"), None
 
     if area < lo:
         head = (f"形状规整（{shape_why}）" if shape == "regular"
                 else f"形状说不太准（{shape_why}）")
         return "point", (f"{head}，但面积只有 {area_txt} m²，不到模糊带下沿 {lo:.1f} m²："
-                         "只报 E，不报均匀度")
+                         "只报 E，不报均匀度"), None
 
-    # 可建性：这一条与大小无关，所以面积落在模糊带里也照样能定——不能建面就是点，
-    # 问一句「这张桌子是干什么用的」不会把答案问成另一面。
+    # 可建性：与大小无关，所以面积落在模糊带里也照样能定——**建不出面就问人**。
+    # 2026-12-08 用户拍定：「圆桌如果是会议桌，问我」。一张圆桌恰恰最可能是讨论桌，
+    # 替它决定「不看均匀度」＝把用户最在意的那类桌子默默判掉；替它盖一块矩形又＝
+    # 把 21%～23% 的桌外空气算进 Ē/U₀。两条都不能替他选，所以问。
     if shape == "regular" and bbox_fill < REGULAR_BBOX_MIN:
-        return "point", (f"外形不是矩形（{shape_why}）：建面只能按外接矩形，会把桌子之外的"
-                         f"空气一并盖进计算面（多盖约 {1 - bbox_fill:.0%}），算出来的 Ē/U₀ "
-                         "不是这张桌的——按计算点评估，只报 E")
+        return "ask", (f"形状规整（{shape_why}），但外形不是矩形：建面只能按外接矩形，"
+                       f"会把桌子之外的空气一并盖进计算面（多盖约 {1 - bbox_fill:.0%}），"
+                       "算出来的 Ē/U₀ 不是这张桌的"), "build"
 
     if shape == "regular" and area >= hi:
         return "surface", (f"{shape_why}、面积 {area_txt} m² ≥ {hi:.1f} m²："
-                           "像是开会/讨论用的大块，按计算面报 Ē 与 U₀")
+                           "像是开会/讨论用的大块，按计算面报 Ē 与 U₀"), None
 
     if shape == "regular":
         return "ask", (f"形状规整（{shape_why}），但面积 {area_txt} m² 落在 "
-                       f"{lo:.1f}～{hi:.1f} m² 的模糊带里，光看几何说不准这块算不算「大」")
+                       f"{lo:.1f}～{hi:.1f} m² 的模糊带里，光看几何说不准这块算不算「大」"), "size"
     if shape == "borderline":
         return "ask", (f"形状卡在模糊带（{shape_why}），面积 {area_txt} m²："
-                       "判不了它是不是一块整桌")
-    return "ask", f"没有轮廓、只有外包尺寸（{area_txt} m²）：证明不了形状规整"
+                       "判不了它是不是一块整桌"), "shape"
+    return "ask", f"没有轮廓、只有外包尺寸（{area_txt} m²）：证明不了形状规整", "unknown"
 
 
 def _geometry_inputs(record: Dict[str, Any]) -> tuple:
@@ -375,10 +399,12 @@ def evaluation_mode(record: Dict[str, Any]) -> Dict[str, Any]:
        套错一套数值，报告却照样「看起来合规」。
     3. 没有 `purpose`：几何能定就定——**三条判据按顺序**：形状规整（面积/凸包 ≥
        `REGULAR_HULL_MIN`）→ **可建**（面积/外框 ≥ `REGULAR_BBOX_MIN`）→ 够大（`AREA_MIN_M2`）。
-       形状不规整 → point（理由只怪形状）；规整但外形不是矩形（圆桌 0.785、三角桌 ~0.5）→
-       **point**，理由说清「建面只能按外接矩形、会多盖多少空气」——这不叫「不规整」，叫
-       「规整但建不成一块面」（多边形顶点只读，2026-12-07 实测），不许悄悄按矩形建面；
-       面积 < 模糊带下沿 → point；三条都过 → surface。
+       形状不规整 → point（理由只怪形状）；**规整但外形不是矩形**（圆桌 0.785、三角桌
+       ~0.5）→ **ask**（2026-12-08 用户原话「圆桌如果是会议桌，问我」）：问句说清「建面
+       只能按外接矩形、会多盖多少空气」，两个选项是「开会/讨论用→接受矩形建面，报 Ē 与
+       U₀」与「不是→只报该点照度」。这不叫「不规整」，叫「规整但建不成一块面」（多边形
+       顶点只读，2026-12-07 实测）——既不默默按矩形建面，也不默默判点把讨论桌判掉；
+       面积 < 模糊带下沿 → point（小到连大小这关都过不去，问只是噪音）；三条都过 → surface。
     4. 几何**不决定性**（面积落在 `AMBIGUOUS_AREA_BAND_M2` 里，或凸包比卡在
        `REGULAR_HULL_BAND` 里，或只有 bbox 没有轮廓）→ ``ask``，问句带上编号、面积、两个可能
        的读法，以及为什么问。
@@ -438,16 +464,26 @@ def evaluation_mode(record: Dict[str, Any]) -> Dict[str, Any]:
                 "purpose_confirmed": False}
 
     area, shape, shape_why, bbox_fill = _geometry_inputs(record)
-    mode, why = _geometry_verdict(area, shape, shape_why, bbox_fill)
+    mode, why, ask_kind = _geometry_verdict(area, shape, shape_why, bbox_fill)
     if mode != "ask":
         return {"mode": mode, "reason": why, "purpose_confirmed": False}
 
-    shape_word = {"regular": "形状规整", "borderline": "形状卡在模糊带",
-                  "unknown": "没有轮廓只有外包尺寸"}[shape]
+    if ask_kind == "build":
+        # 形状没问题、大小也够，卡的是「建不成一块贴合的面」：问的是用途 ＋ 肯不肯接受矩形。
+        question = (f"「{item}」这块 {area:.2f} m²、形状规整，但外形不是矩形"
+                    f"（占外框 {bbox_fill:.0%}）：计算面只能按外接矩形建，"
+                    f"会多盖约 {1 - bbox_fill:.0%} 不是桌面的区域。"
+                    "这张桌子是开会/讨论用的吗？")
+        options = _build_options(bbox_fill)
+    else:
+        shape_word = {"regular": "形状规整", "borderline": "形状卡在模糊带",
+                      "unknown": "没有轮廓只有外包尺寸"}[shape]
+        question = (f"「{item}」这块 {area:.2f} m²、{shape_word}——"
+                    "这张桌子是开会/讨论用的吗？")
+        options = list(ASK_OPTIONS)
     return {"mode": "ask",
-            "question": (f"「{item}」这块 {area:.2f} m²、{shape_word}——"
-                         "这张桌子是开会/讨论用的吗？"),
-            "options": list(ASK_OPTIONS),
+            "question": question,
+            "options": options,
             "reason": (f"{why}。用途不明时不能猜：会议室桌子要看均匀度，普通办公/储物桌面不用，"
                        "两者套的不是同一套判据。"),
             "purpose_confirmed": False}
