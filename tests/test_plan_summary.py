@@ -98,15 +98,20 @@ def test_cli_reports_failure_with_nonzero_exit():
 # ── 刀B 新增：三块语义 ＋ IR 纯入口（实测值 2026-10-19，fixture 实跑钉死）────────
 
 def test_furniture_double_caliber_excluded_linearc():
-    """① 家具双口径：候选 / 采用 / 排除（柜架 id 清单），与家具候选数同源。"""
+    """① 家具双口径：候选 / 采用 / 排除，与家具候选数同源。
+
+    2026-12-08 改口径：EXCLUDED_LINEARC 是按 208 手工标的名单，只对 208 生效
+    （按主房间 bbox 限图，见 `_scoped_excludes`）。本 fixture 的房间是 9.57×12.971，
+    不是 208——所以排除名单**不得**生效（旧行为错误地排了 7 件）。
+    """
     r = summarize_plan(str(ROOM), str(LUM), str(CFG), 4.0)
     f = r["furniture"]
     # 2026-12-08 解析器同步（真相源 B3 面 pass + 退化环进 _meta.degenerate_rings）：
-    # 0.00 m² 的 LINEARC_035_E8_4009 不再冒充家具 → 候选 26→25、采用 19→18，排除清单不变。
+    # 0.00 m² 的 LINEARC_035_E8_4009 不再冒充家具 → 候选 26→25。
     assert f["count"] == r["furniture_candidates"] == 25
-    assert f["excluded"] == 7
-    assert f["adopted"] == f["count"] - f["excluded"] == 18
-    assert f["excluded_ids"] == ["001", "002", "003", "012", "014", "016", "018"]
+    assert f["excluded"] == 0           # 不是 208：名单不套
+    assert f["adopted"] == 25
+    assert f["excluded_ids"] == []
     assert len(f["names"]) == 25
 
 
