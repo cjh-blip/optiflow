@@ -495,3 +495,115 @@ def test_single_cct_no_mixed_list() -> None:
     me = parse_report_text("产品数据表\n色温\n4000 K\n")["metrics_extra"]
     assert me["cct_k"] == 4000.0
     assert me["cct_mixed_k"] is None
+
+# ---------------------------------------------------------------- 多工作面 + 计算点
+
+# 形态：计算元件页给每个面一行参数表头（高度: … m, 边缘区: … m），其后是该面自己的读数。
+# 数值虚构（红线：真机数据不入库）。
+_WP_BLOCK_B = (
+    "计算面 1\n直角照度 (自适应)\n高度: 0.750 m, 边缘区: 0.200 m\n"
+    "990 lx\n(≥ 300 lx)\n812 lx\n1050 lx\n0.89\n(≥ 0.60)\n0.85\nWP2\n"
+)
+
+
+def test_single_workplane_is_still_a_dict_of_the_same_shape() -> None:
+    """一个工作面时返回值仍是原来那个 dict——老调用方一个字都不用改。"""
+    out = parse_report_text(_CALC_ROW)
+    wp = out["workplane"]
+    assert isinstance(wp, dict)
+    assert set(wp) == {"height_m", "edge_zone_m", "illuminance", "ugr", "grid"}
+
+
+def test_two_workplane_blocks_give_a_list_and_do_not_share_readings() -> None:
+    """两个参数表头 = 两个工作面；每行只吃自己块里的 Ē / Uo / E最小 / 高度 / 边缘区。"""
+    out = parse_report_text(_CALC_ROW + _WP_BLOCK_B)
+    wps = out["workplane"]
+    assert isinstance(wps, list) and len(wps) == 2
+    assert [w["illuminance"]["avg_lx"] for w in wps] == [512.0, 990.0]
+    assert [w["illuminance"]["uniformity_u0"] for w in wps] == [0.72, 0.89]
+    assert [w["illuminance"]["emin_lx"] for w in wps] == [344.0, 812.0]
+    assert [w["edge_zone_m"] for w in wps] == [0.0, 0.2]
+    # 缺项按下标分得开，不混成一个 workplane.*
+    assert "workplane[1].illuminance.avg_lx" not in out["_missing"]
+    assert "workplane[2].illuminance.avg_lx" not in out["_missing"]
+
+
+def test_repeated_parameter_line_for_one_face_is_not_two_faces() -> None:
+    """同一个面把参数行印两遍（结果页 + 计算元件页，同索引 WP1）→ 仍是单个 dict。
+
+    按表头数量硬切会把单面报表悄悄变成列表，单面形状的契约就破了；两条闸
+    （每块自带读数 + 索引各不相同）挡的就是这种「不是另一个面」的重复。
+    """
+    same_face = (
+        "工作面\n直角照度 (自适应)\n高度: 0.750 m, 边缘区: 0.000 m\n"
+        "512 lx\n(≥ 300 lx)\nWP1\n"
+        # 同一面的第二处参数行，索引仍是 WP1
+        "高度: 0.750 m, 边缘区: 0.000 m\n"
+        "512 lx\n(≥ 300 lx)\n344 lx\n615 lx\n0.72\n(≥ 0.60)\nWP1\n"
+    )
+    wp = parse_report_text(same_face)["workplane"]
+    assert isinstance(wp, dict)
+    assert set(wp) == {"height_m", "edge_zone_m", "illuminance", "ugr", "grid"}
+    assert wp["illuminance"]["avg_lx"] == 512.0
+
+
+def test_block_without_its_own_reading_does_not_split() -> None:
+    """表头多于一个但其中一块没有自己的读数（值 + ≥目标）→ 不切，仍是单块。"""
+    no_reading = (
+        "工作面\n直角照度 (自适应)\n高度: 0.750 m, 边缘区: 0.000 m\n"
+        "512 lx\n(≥ 300 lx)\nWP1\n"
+        "高度: 0.750 m, 边缘区: 0.000 m\n"   # 第二块没有读数
+        "WP2\n"
+    )
+    assert isinstance(parse_report_text(no_reading)["workplane"], dict)
+
+
+def test_ugr_is_not_copied_into_every_workplane_row() -> None:
+    """多面报表里 UGR 块按计算点给，位置不等于归属：不塞进任何一行，只记缺项。"""
+    out = parse_report_text(_CALC_ROW + _WP_BLOCK_B + _UGR_BLOCK)
+    assert all(w["ugr"] is None for w in out["workplane"])
+    assert any(m.startswith("workplane.ugr(多工作面") for m in out["_missing"])
+
+
+_POINT_BLOCK = "计算点 1\nE\n856 lx\n"
+
+
+def test_point_row_has_judged_point_and_no_uniformity_at_all() -> None:
+    """点行：E + judged="point"，且**整个** uniformity 键不存在（0 / "-" / "" 都不许）。"""
+    out = parse_report_text(_POINT_BLOCK)
+    assert out["points"] == [
+        {"name": "计算点 1", "illuminance": {"avg_lx": 856.0}, "judged": "point"}
+    ]
+    row = out["points"][0]
+    assert set(row) == {"name", "illuminance", "judged"}
+    assert set(row["illuminance"]) == {"avg_lx"}
+
+
+def test_point_with_dash_illuminance_is_not_a_zero_reading() -> None:
+    """报表给 "-" 就是没读数：不出行，更不能落成 0.0。"""
+    assert parse_report_text("计算点 1\nE\n-\n")["points"] == []
+    assert parse_report_text("计算点 1\nE\n- \n")["points"] == []
+
+
+def test_surface_block_is_never_read_as_a_point() -> None:
+    """计算面块（Ē直角 + Uo）不是点：不能被当成 E 行。"""
+    assert parse_report_text(_CALC_ROW)["points"] == []
+
+
+def test_report_with_only_points_does_not_crash() -> None:
+    """只有点的报表：不崩、不编造面；workplane 各项为 None 且如实记缺项。"""
+    out = parse_report_text(_POINT_BLOCK + "计算点 2\nE\n382 lx\n")
+    assert [p["name"] for p in out["points"]] == ["计算点 1", "计算点 2"]
+    assert [p["illuminance"]["avg_lx"] for p in out["points"]] == [856.0, 382.0]
+    assert out["workplane"]["illuminance"]["avg_lx"] is None
+    assert "workplane.illuminance.avg_lx" in out["_missing"]
+
+
+def test_workplane_and_point_rows_stay_distinguishable() -> None:
+    """面一行、点一行同时出现时，两者在输出里分得开（面有 Uo，点只有 judged）。"""
+    out = parse_report_text(_CALC_ROW + _POINT_BLOCK)
+    assert isinstance(out["workplane"], dict)
+    assert out["workplane"]["illuminance"]["uniformity_u0"] == 0.72
+    point = out["points"][0]
+    assert point["judged"] == "point"
+    assert "uniformity_u0" not in point["illuminance"]

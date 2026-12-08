@@ -31,6 +31,16 @@
   面板路径按单点单行文本处理。
 
 数值一律从文本层抽，不手抄；抽不到的字段置 None 并记入 `_missing`。
+
+- **多工作面**（2026-12-08 接）：计算元件页给每个面一行参数表头
+  （``高度: … m, 边缘区: … m``），有几行就是几个面。``workplane`` 一个面时仍是
+  原来那个 dict（形状不变），多个面时是同形状 dict 的列表；每行只吃自己块里的读数。
+- **计算点**（2026-12-08 接）：点只有照度、没有均匀度，行形状是
+  ``{"name", "illuminance": {"avg_lx"}, "judged": "point"}``——
+  **没有 uniformity 字段**（不是 0、不是 "-"）：evo 不替点算 U₀，
+  缺失不能让下游读成「均匀度 0」。点在结果包里的位置是顶层 ``points`` 列表。
+  *已知边界*：点块的版式尚未在真机样本上确认，识别条件写得很窄（见
+  :func:`_points`），宁可不取也不取错；拿到真机 PDF 文本后再放宽。
 """
 from __future__ import annotations
 
@@ -462,27 +472,74 @@ def _ugr_summary(text: str) -> Optional[List[Dict[str, Any]]]:
     return [rec]
 
 
-def _workplane(text: str, missing: List[str]) -> Dict[str, Any]:
-    h = _first(rf"高度工作面\s*\n\s*({_NUM})\s*m", text)
-    edge = _first(rf"边缘区工作面\s*\n\s*({_NUM})\s*m", text)
+#: 29 页版「计算元件」页里，每个工作面块自带一行参数表头：
+#: ``高度: 0.750 m, 边缘区: 0.000 m``。一份报表里出现多行 = 多个工作面，
+#: 每行后面的读数（Ē / 目标 / E最小 / E最大 / Uo / g2）只属于它自己那一块。
+_WP_HEADER = re.compile(rf"高度:\s*{_NUM}\s*m,\s*边缘区:\s*{_NUM}\s*m")
+
+
+#: 块内「值 + (≥目标)」的读数（照度对），用来判一块是不是真有自己的结果。
+_BLOCK_READING = re.compile(rf"{_NUM}\s*lx\s*\n\s*\(?\s*≥")
+#: 结果表 / 计算元件页的索引列（WP1、WP2 …）。同一个面在两页上各印一次参数行时，
+#: 两块的索引会是同一个值——那说明它们是同一个面，不是两个面。
+_BLOCK_INDEX = re.compile(r"\bWP\s*(\d+)\b")
+
+
+def _workplane_blocks(text: str) -> List[str]:
+    """多工作面时按块表头切段；单工作面/切不准的报表返回 []（整篇当一块）。
+
+    为什么不按页码切：2 页版的结果表里没有「高度: … m, 边缘区: … m」这行
+    （高度在摘要页，整篇只有一块）；只有 29 页版的计算元件页给每个面一行参数。
+
+    切完还要过两道闸，过不了就退回单块（形状不变）。理由是「同一个面把参数行
+    印两遍」（结果页一次、计算元件页再一次）在真机上完全可能，而按表头数量硬切
+    会把单面报表悄悄变成两元素列表——那正是单面形状不能变的那条契约：
+
+    1. 每块必须自带读数（``值 lx`` + ``(≥ 目标``）；
+    2. 每块的索引（``WPn``）必须各不相同——同一个面的两页会印同一个索引。
+    """
+    starts = [m.start() for m in _WP_HEADER.finditer(text)]
+    if len(starts) < 2:
+        return []
+    bounds = starts[1:] + [len(text)]
+    blocks = [text[s:e] for s, e in zip(starts, bounds)]
+    indices: List[str] = []
+    for seg in blocks:
+        if not _BLOCK_READING.search(seg):
+            return []
+        found = _BLOCK_INDEX.findall(seg)
+        if not found:
+            return []
+        indices.append(found[-1])
+    if len(set(indices)) != len(indices):
+        return []
+    return blocks
+
+
+def _workplane_block(
+    seg: str, missing: List[str], prefix: str = "workplane", *, read_ugr: bool = True
+) -> Dict[str, Any]:
+    """一个工作面的结果块 → 一行（原 ``_workplane`` 的单块判据，未改）。"""
+    h = _first(rf"高度工作面\s*\n\s*({_NUM})\s*m", seg)
+    edge = _first(rf"边缘区工作面\s*\n\s*({_NUM})\s*m", seg)
     # 29 页版「计算元件」页给出同一对参数（带单位的那一行）
-    dims = re.search(rf"高度:\s*({_NUM})\s*m,\s*边缘区:\s*({_NUM})\s*m", text)
+    dims = re.search(rf"高度:\s*({_NUM})\s*m,\s*边缘区:\s*({_NUM})\s*m", seg)
     if dims:
         h = h if h is not None else dims.group(1)
         edge = edge if edge is not None else dims.group(2)
 
     # 照度值与目标值必须成对出现：避开 29 页版「1.22 W/m²/100 lx」这类干扰
-    pair = re.search(rf"({_NUM})\s*lx\s*\n\s*\(?≥\s*({_NUM})\s*lx\)?", text)
+    pair = re.search(rf"({_NUM})\s*lx\s*\n\s*\(?≥\s*({_NUM})\s*lx\)?", seg)
     avg = pair.group(1) if pair else None
     target = pair.group(2) if pair else None
     if avg is None:
-        avg = _first(rf"Ē\S*\s*\(工作面\)\s*\n\s*({_NUM})\s*lx", text)
+        avg = _first(rf"Ē\S*\s*\(工作面\)\s*\n\s*({_NUM})\s*lx", seg)
 
     # 29 页版「计算元件」页的整行序列：Ē / (≥目标) / E最小 / E最大 / Uo / (≥目标) / g2
     calc = re.search(
         rf"({_NUM})\s*lx\s*\n\s*\(≥\s*({_NUM})\s*lx\)\s*\n\s*({_NUM})\s*lx\s*\n"
         rf"\s*({_NUM})\s*lx\s*\n\s*({_NUM})\s*\n\s*\(≥\s*({_NUM})\)\s*\n\s*({_NUM})",
-        text,
+        seg,
     )
     emin = emax = g2 = u0_target = None
     if calc:
@@ -492,14 +549,14 @@ def _workplane(text: str, missing: List[str]) -> Dict[str, Any]:
         u0, u0_target = calc.group(5), calc.group(6)
         g2 = calc.group(7)
     else:
-        u0 = _first(rf"Uo\s*\(g1\)\s*\n\s*({_NUM})", text)
-        u0_target = _first(r"Uo\s*\(g1\)[\s\S]{0,120}?≥\s*(0\.\d+)", text)
+        u0 = _first(rf"Uo\s*\(g1\)\s*\n\s*({_NUM})", seg)
+        u0_target = _first(r"Uo\s*\(g1\)[\s\S]{0,120}?≥\s*(0\.\d+)", seg)
 
     for name, val in (
-        ("workplane.height_m", h),
-        ("workplane.edge_zone_m", edge),
-        ("workplane.illuminance.avg_lx", avg),
-        ("workplane.illuminance.uniformity_u0", u0),
+        (f"{prefix}.height_m", h),
+        (f"{prefix}.edge_zone_m", edge),
+        (f"{prefix}.illuminance.avg_lx", avg),
+        (f"{prefix}.illuminance.uniformity_u0", u0),
     ):
         if val is None:
             missing.append(name)
@@ -518,10 +575,91 @@ def _workplane(text: str, missing: List[str]) -> Dict[str, Any]:
             "uniformity_g2": _f(g2) if g2 else None,
         },
         # UGR：含眩光块 → 点记录列表（多样本就绪）；未勾眩光页但摘要表有值 → 单条 summary 记录；都没有 → null
-        "ugr": _ugr_points(text) or _ugr_summary(text),
+        "ugr": (_ugr_points(seg) or _ugr_summary(seg)) if read_ugr else None,
         # 逐点网格仍只有等值线矢量图，固定 None
         "grid": None,
     }
+
+
+def _workplane(text: str, missing: List[str]) -> Any:
+    """工作面结果：**一个工作面 → 那一行 dict（形状与原来一字不差）**；多个 → 同形状的列表。
+
+    多工作面的判据是「计算元件页上每个面自带一行参数表头」（见 ``_workplane_blocks``）：
+    只有一个表头（或没有）时仍按整篇解析，返回值依旧是单个 dict，老调用方不用改。
+    多个时每行只吃自己块里的读数——第一块之后的面不会借用前面的 Ē / Uo。
+    """
+    blocks = _workplane_blocks(text)
+    if not blocks:
+        return _workplane_block(text, missing)
+
+    rows = [
+        _workplane_block(seg, missing, prefix=f"workplane[{i}]", read_ugr=False)
+        for i, seg in enumerate(blocks, start=1)
+    ]
+    if _ugr_points(text) or _ugr_summary(text):
+        # UGR 块按计算点给（「计算点 n (RUG)」），不按面：多面报表里它只是排在某一块后面，
+        # 位置不等于归属。所以不塞进任何一行（那会假装某个面测了这组眩光值），如实记缺项。
+        missing.append("workplane.ugr(多工作面报表：UGR 按计算点给，未归到某一面)")
+    return rows
+
+
+#: 计算点结果行里照度的标签。报表给点的读数只有照度，没有均匀度。
+_POINT_LABELS = {"e", "e平均", "照度", "水平照度"}
+#: 带单位的照度值整行。
+_LX_LINE = re.compile(rf"^\s*({_NUM})\s*lx\s*$")
+#: 这些词出现在「上一行」时，它不是一个计算点的名字。
+_NOT_A_POINT_NAME = ("工作面", "结果", "摘要", "计算元件", "灯具", "维护", "反射", "能耗")
+
+
+def _points(text: str) -> List[Dict[str, Any]]:
+    """计算点结果行：**只有照度、没有均匀度**的那些行。
+
+    打印报表里点结果的确切版式尚未在真机样本上确认（见模块文档），所以只认最窄的一种：
+    ::
+
+        计算点 1
+        E
+        856 lx
+
+    三条同时满足才认，任一不满足就当没读到、绝不猜：
+
+    1. 上一行是对象名（不含「工作面 / 结果 / 摘要 / 计算元件」这类非对象词）；
+    2. 中间一行是照度标签（``E`` / ``E平均`` / ``照度`` / ``水平照度``）；
+    3. 下一行是带 ``lx`` 的数值，且其后两行没有 ``Uo`` / ``≥``（有 = 那是计算面）。
+
+    行形状::
+
+        {"name": "计算点 1", "illuminance": {"avg_lx": 856.0}, "judged": "point"}
+
+    **没有 uniformity 字段**——不是 0、不是 "-"、不是 ""：evo 不给计算点算 U₀，
+    缺失绝不能看起来像「算出来是 0」。报表把点写成 "-" 时同样不出这个键。
+    """
+    lines = [ln.strip() for ln in text.splitlines()]
+    rows: List[Dict[str, Any]] = []
+    seen: set = set()
+    for i in range(1, len(lines) - 1):
+        if lines[i].lower() not in _POINT_LABELS:
+            continue
+        if not _LX_LINE.match(lines[i + 1]):
+            continue
+        name = lines[i - 1]
+        if not name or any(tok in name for tok in _NOT_A_POINT_NAME):
+            continue
+        # 面块的标签是「Ē直角」，不会被当成点；这条兜底防的是「E 行之后紧跟 ≥目标」的版式
+        tail = " ".join(lines[i + 1:i + 3])
+        if "Uo" in tail or "≥" in tail:
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        rows.append(
+            {
+                "name": name,
+                "illuminance": {"avg_lx": _f(_LX_LINE.match(lines[i + 1]).group(1))},
+                "judged": "point",
+            }
+        )
+    return rows
 
 
 def _metrics_extra(text: str, missing: List[str]) -> Dict[str, Any]:
@@ -603,6 +741,7 @@ def _parse_pages(pages: Sequence[Dict[str, Any]], meta_extra: Dict[str, Any]) ->
 
     rooms = _rooms(text, missing)
     workplane = _workplane(text, missing)
+    points = _points(text)
     metrics = _metrics_extra(text, missing)
 
     luminaires: List[Dict[str, Any]] = []
@@ -647,6 +786,7 @@ def _parse_pages(pages: Sequence[Dict[str, Any]], meta_extra: Dict[str, Any]) ->
         "meta": meta,
         "rooms": rooms,
         "workplane": workplane,
+        "points": points,
         "metrics_extra": metrics,
         "luminaires": luminaires,
         "artifacts": {},
