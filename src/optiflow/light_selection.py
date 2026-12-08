@@ -93,3 +93,24 @@ def backcalc(*, area_m2: float, target_lux: float,
             "formula": FORMULA,
         },
     }
+
+
+def lumen_method_lux(flux_lm: float, count: int, area_m2: float,
+                     cu: float = DEFAULT_CU, mf: float = DEFAULT_MF) -> float:
+    """流明法正算：平均照度 E = n·Φ·CU·MF / A。
+
+    和 ``backcalc`` 是同一把尺子的两个方向。选灯模块在**拿不到可用配光时**
+    用它降级算照度，并在结果里标注 ``method="lumen_method_flux_only"``——
+    只用光通量、不用配光，不能冒充逐点计算。
+    """
+    if flux_lm is None or float(flux_lm) <= 0:
+        raise ValueError(f"单灯光通量必须为正（收到 flux_lm={flux_lm!r}）")
+    if int(count) < 1:
+        raise ValueError(f"灯数至少为 1（收到 count={count!r}）")
+    if float(area_m2) <= 0:
+        raise ValueError(f"面积必须为正（收到 area_m2={area_m2!r}）")
+    if not 0 < float(cu) <= 1:
+        raise ValueError(f"利用系数应在 (0, 1]（收到 cu={cu!r}）")
+    if not 0 < float(mf) <= 1:
+        raise ValueError(f"维护系数应在 (0, 1]（收到 mf={mf!r}）")
+    return int(count) * float(flux_lm) * float(cu) * float(mf) / float(area_m2)
