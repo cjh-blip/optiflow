@@ -35,6 +35,8 @@ WALL_ARC_RADIUS_M = 1.5
 ARC_RING_MIN_AREA_M2 = 2.0
 #: 「墙线环」（关掉 T 形分割拼出的房间轮廓）在 Room.layer 上的标记
 WALL_RING_LAYER = "WALL-RING"
+#: 「面环」（平面图面遍历得到的、被内部线分隔出来的最小区域）在 Room.layer 上的标记
+FACE_RING_LAYER = "FACE-RING"
 
 #: 量级兜底时，替换后的图纸整体跨度必须落在这个带内（米）。
 #: 下限 2 m：再小就不是一间房的平面图了。上限 500 m：再大就不是室内图了。
@@ -148,6 +150,20 @@ def header_insunits_to_units(code: Optional[int]) -> Optional[str]:
     return mapping.get(int(code))
 
 
+#: 缺省净高（米）。2026-12-08 用户定：缺层高按 **4 m** 假设——但必须显式写在产物里
+#: （`_meta.ceil_h_source`），不许变成看不见的 2.8。与壳侧 `core.DEFAULT_CEIL_H = 4.0` 统一；
+#: 此前这里是 2.8，与壳侧 4.0 不一致，是第二个「藏在默认值里的假设」。
+DEFAULT_CEIL_H = 4.0
+
+
+class _CeilDefault(float):
+    """缺省净高的哨兵：值就是 4.0，但能区分「调用方显式给了 4.0」与「没给、吃了缺省」。
+
+    为什么需要它：`_meta.ceil_h_source` 要如实交代来源，而 dataclass 构造完之后光看值分不出
+    这两种情况。它只是个 float 子类——比较、`json.dumps`、`asdict` 全是 4.0 的语义。
+    """
+
+
 @dataclass
 class ParseConfig:
     """解析规则。"""
@@ -180,9 +196,10 @@ class ParseConfig:
     smooth_room_rings: bool = True
     # 凹槽/凸台面积上限（m²），与 validator 规则 2 的下限 0.5 m² 一致
     notch_max_area_m2: float = 0.5
-    # 默认净高：None 表示不猜。没有样本元数据/用户输入时，宁可让上游要求补填，
-    # 也不要把一个看不见的假设写进 IR（层高直接影响房间指数与利用系数）。
-    default_ceil_h: Optional[float] = None
+    # 缺省净高（米）：没给层高时按 4 m 假设写进 IR，同时在 `_meta.ceil_h_source` 标
+    # 「这是假设」还是「调用方给的」。2026-12-08 用户定：缺层高按 4 m——但**必须显式**。
+    # 值是 `_CeilDefault` 哨兵，用来区分「显式传入 4.0」与「没传、吃了缺省」。
+    default_ceil_h: Optional[float] = _CeilDefault(DEFAULT_CEIL_H)
     # 会议桌默认桌面高度（米）；逐件覆盖能力留给后续家具选型阶段
     furniture_height_m: float = 0.75
     # 坐标变换：先缩放(单位→米)再平移该偏移（米制 world 原点对齐）
@@ -492,6 +509,33 @@ def extract_rooms(doc: ezdxf.document.Drawing, cfg: ParseConfig) -> List[Room]:
         logger.info("墙线环 pass：分支 B %d 环；分支 B2 %d 环 → 收房间候选 %d 个",
                     len(polygons_b), len(polygons_w), n_wall_kept)
 
+    # 分支 B3（面 pass）：平面图的**面**——被内部线分隔出来的每个最小区域。
+    #
+    # 为什么加这一路：分支 B 的 DFS 只返回它第一次撞上的闭合路径。一块区域被内部线
+    # 劈开时（208 那张 2.8×2.8 十字桌面被两条中线分成 4 块、相邻矩形桌被一条分隔线
+    # 分成两半），DFS 会绕外圈走一整圈再沿内线走回来：面积正负抵消成 0，整块消失；
+    # 或者面积等于两块之和，多出一块盖住空气的面（实测 2.79 m² 併合环、3.66 m² 跑到
+    # 房间外的怪环）。面遍历按夹角顺序走，每个有界面只走一次，两个毛病都没有。
+    #
+    # 只收家具量级（≤ FURNITURE_AREA_M2）：房间量级的面会把一间房按内墙拆成好几块，
+    # 那是房间该处理的事，不在这里掺和。
+    from ._chain import extract_faces_from_line_arc, polygon_area as _face_area
+
+    n_face_kept = 0
+    for idx, (poly_mm, handles_note, max_arc_r) in enumerate(
+            extract_faces_from_line_arc(doc=doc, edge_layers=edge_layers,
+                                        join_tolerance_mm=cfg.join_tolerance_mm)):
+        poly_m = _to_m_poly(poly_mm)
+        fa = _face_area(poly_m)
+        if not (MIN_AREA_M2 <= fa <= FURNITURE_AREA_M2):
+            continue
+        rid = f"FACERING_{idx:03d}_{handles_note or ''}"
+        rooms.append(Room(id=rid, name=rid, polygon=poly_m, layer=FACE_RING_LAYER,
+                          closed=True, max_arc_radius=to_m(max_arc_r)))
+        n_face_kept += 1
+    logger.info("面 pass：收面环候选 %d 个（家具量级 %.2f~%.2f m²）",
+                n_face_kept, MIN_AREA_M2, FURNITURE_AREA_M2)
+
     # 去重 + 可选 auto_close
     rooms = dedup_rooms(rooms, rel_tol_centroid=1e-3, rel_tol_area=5e-2,
                         prefer_layers={WALL_RING_LAYER})
@@ -694,6 +738,78 @@ def parse_dxf(path: str, cfg: Optional[ParseConfig] = None) -> dict:
     return ir_alt
 
 
+def _point_in_polygon(point, polygon) -> bool:
+    """射线法判断点是否在多边形内；边界点视为在内。"""
+    px, py = point
+    inside = False
+    for idx, current in enumerate(polygon):
+        previous = polygon[idx - 1]
+        x1, y1 = float(previous[0]), float(previous[1])
+        x2, y2 = float(current[0]), float(current[1])
+        cross = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
+        if (abs(cross) <= 1e-9
+                and min(x1, x2) - 1e-9 <= px <= max(x1, x2) + 1e-9
+                and min(y1, y2) - 1e-9 <= py <= max(y1, y2) + 1e-9):
+            return True
+        if (y1 > py) != (y2 > py):
+            crossing_x = (x2 - x1) * (py - y1) / (y2 - y1) + x1
+            if px < crossing_x:
+                inside = not inside
+    return inside
+
+
+def _drop_composite_rings(items, tol: float = 0.15):
+    """丢掉「面积 ≈ 所含若干小环之和」的併合环，留下真正的最小区域。
+
+    为什么（2026-12-07，208 与 sample_room 都实测到）
+    --------------------------------------------------
+    拼环走的是 DFS，返回它第一次撞上的闭合路径。一块闭合区域被内部线分隔时，它会
+    绕外圈走一整圈、再沿内线走回来 —— 面积正好等于它包住的若干块之和：208 上两块
+    1.3945 m² 的桌面模块併出 2.7890 m² 的环（误差 1e-3 量级）。这种环不是一件家具，
+    照它建计算面就会盖住空气：2.789 的环取 bbox 是 2.8×1.4 = 3.92 m²，多盖 1.13 m²。
+
+    判据用「面积 ≈ 所含小环之和」而不是「面积差 > 50%」：后者在 2 倍时恰好等于 0.5
+    判不成立，而且会把图纸上本来就一大一小的两件家具（桌 + 桌上小柜）当成併合环。
+    「至少含 2 个小环」且「面积等于它们之和（15% 内）」两条同时成立才算併合环。
+
+    产品口径（用户 2026-12-07 拍板）：图纸上 4 块一样的 L 形拼成一张十字桌时按
+    「4 张桌」算 —— 一块一个面、各自判 U₀，所以这里留小环、丢併合环。
+    """
+    keep = [True] * len(items)
+    for i, (ri, ai, _bi) in enumerate(items):
+        inner = []
+        for j, (rj, aj, _bj) in enumerate(items):
+            if i == j or aj >= ai:
+                continue
+            n = len(rj.polygon)
+            if n < 3:
+                continue
+            cx = sum(p[0] for p in rj.polygon) / n
+            cy = sum(p[1] for p in rj.polygon) / n
+            if _point_in_polygon((cx, cy), ri.polygon):
+                inner.append(aj)
+        if len(inner) < 2:
+            continue
+        total = sum(inner)
+        if abs(total - ai) / max(ai, 1e-9) <= tol:
+            logger.info(
+                "环 %s 面积 %.3f m² ≈ 所含 %d 个小环之和 %.3f → 判为併合外轮廓，剔除",
+                ri.id, ai, len(inner), total)
+            keep[i] = False
+    return [items[k] for k in range(len(items)) if keep[k]]
+
+
+def _ceil_h_source(cfg: ParseConfig) -> str:
+    """净高从哪来：``config``（调用方给了数）/ ``none``（显式关掉）/ ``default``（吃了缺省 4 m）。
+
+    只标来源，不改行为：值仍由 `cfg.default_ceil_h` 决定，写不写进 IR 也照旧。存在的理由是
+    「缺层高按 4 m 算」这个假设必须让下游看得见——看不见的假设会被当实测用。
+    """
+    if cfg.default_ceil_h is None:
+        return "none"
+    return "default" if isinstance(cfg.default_ceil_h, _CeilDefault) else "config"
+
+
 def _parse_doc(doc, path: str, cfg: ParseConfig,
                stats: Optional[Dict[str, Any]] = None) -> dict:
     """按给定配置解析并组 IR（不含量纲兜底，兜底在 parse_dxf 里）。
@@ -728,10 +844,31 @@ def _parse_doc(doc, path: str, cfg: ParseConfig,
         return (0 if (room.layer or "").upper() == WALL_RING_LAYER else 1, saw, neg_nv)
 
     all_rings = []
+    degenerate_rings = []          # 面积≈0 的环：不静默丢，记进 _meta 让人看见
     for r in raw_rooms:
         a = polygon_area(r.polygon)
         if a < MIN_AREA_M2:
-            logger.warning("丢弃伪房间 %s：面积 %.2f m² < 阈值 %.2f m²", r.id, a, MIN_AREA_M2)
+            # 面积 0 几乎一定是**拼环走错路**（沿着内部拼缝绕一圈，自己穿过自己，
+            # 正负面积抵消），不是「这里什么都没有」。2026-12-07 实测 208 布局图：
+            # 左下角一张 2.8×2.8 的十字形桌面被拆成 4 块相同模块、绕中心 90° 阵列，
+            # 两条拼缝是图里的中线；拼环沿中线走 → 面积算成 0 → 整张桌子消失。
+            # 所以这里不能只打一行 warning：物件必须留下痕迹，否则「图纸上有就是」
+            # 就成了空话，下游也永远不知道自己少算了东西。
+            xs = [p[0] for p in r.polygon]
+            ys = [p[1] for p in r.polygon]
+            logger.warning(
+                "环 %s 面积 %.3f m² < %.2f，暂按退化处理（多半是拼环沿内部拼缝自穿）；"
+                "bbox=(%.2f,%.2f,%.2f,%.2f) 顶点 %d",
+                r.id, a, MIN_AREA_M2, min(xs), min(ys), max(xs), max(ys),
+                len(r.polygon))
+            degenerate_rings.append({
+                "id": r.id,
+                "area_m2": round(a, 4),
+                "bbox": [round(min(xs), 2), round(min(ys), 2),
+                         round(max(xs), 2), round(max(ys), 2)],
+                "vertices": len(r.polygon),
+                "why": "面积≈0：拼环沿内部拼缝自穿，多为异形/分块拼合的家具",
+            })
             continue
         all_rings.append((r, a, _bbox(r.polygon)))
 
@@ -836,25 +973,6 @@ def _parse_doc(doc, path: str, cfg: ParseConfig,
                     break
     kept_rooms = [room_rings[i][0] for i, ok in enumerate(room_keep) if ok]
 
-    def _point_in_polygon(point, polygon) -> bool:
-        """射线法判断点是否在多边形内；边界点视为在内。"""
-        px, py = point
-        inside = False
-        for idx, current in enumerate(polygon):
-            previous = polygon[idx - 1]
-            x1, y1 = float(previous[0]), float(previous[1])
-            x2, y2 = float(current[0]), float(current[1])
-            cross = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
-            if (abs(cross) <= 1e-9
-                    and min(x1, x2) - 1e-9 <= px <= max(x1, x2) + 1e-9
-                    and min(y1, y2) - 1e-9 <= py <= max(y1, y2) + 1e-9):
-                return True
-            if (y1 > py) != (y2 > py):
-                crossing_x = (x2 - x1) * (py - y1) / (y2 - y1) + x1
-                if px < crossing_x:
-                    inside = not inside
-        return inside
-
     # ---------- 家具去重（bbox 完全相同 → 保留1个；面积差>50% 且 bbox 重叠>70% → 保留小的）----------
     furn_keep = [True] * len(furn_rings)
     for i in range(len(furn_rings)):
@@ -882,6 +1000,9 @@ def _parse_doc(doc, path: str, cfg: ParseConfig,
                     furn_keep[i] = False
                     break
     kept_furn = [furn_rings[i] for i, ok in enumerate(furn_keep) if ok]
+    # 併合环剔除：被内部线分隔的区域，DFS 会拼出「等于若干块之和」的外轮廓环。
+    # 留着它会建出一块盖住空气的计算面（208 实测多盖 1.13 m²）。
+    kept_furn = _drop_composite_rings(kept_furn)
 
     logger.info("房间过滤：%d → 房间%d + 家具%d（大面积去重%d，家具去重%d）",
                 len(all_rings), len(kept_rooms), len(kept_furn),
@@ -996,10 +1117,18 @@ def _parse_doc(doc, path: str, cfg: ParseConfig,
             # 单位出处：config（配置钉死）/ header（按 $INSUNITS）/ config_fallback（header 未声明）
             # / geometry_fallback（header 与几何量级矛盾，按几何兜底）
             "units_source": units_source,
+            # 净高出处：config（调用方给的数）/ none（显式关掉，IR 里没有 ceil_h）
+            # / default（吃了缺省 DEFAULT_CEIL_H = 4.0 —— 这是**假设**，不是实测）
+            "ceil_h_source": _ceil_h_source(cfg),
             # 房间环上被剔除的贴墙家具凹槽/凸台数（0 = 环本来就干净）
             "room_notches_removed": notches_removed,
             # 仍带 <0.2m 短边的房间数（>0 → 可能仍混入家具轮廓，见 WARNING 日志）
             "rooms_with_sawtooth": rooms_with_saw,
+            # 面积≈0 被剔除的环：**图纸上有、但我们没建成**的东西。
+            # 非空即表示本次解析少算了物件，下游不得声称「全算到了」。
+            # 典型来源：异形桌面被画成 4 块相同模块绕中心阵列，内部拼缝被拼环当成边界。
+            "degenerate_rings": degenerate_rings,
+            "degenerate_ring_count": len(degenerate_rings),
         },
     }
 

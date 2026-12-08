@@ -814,8 +814,14 @@ def extract(
     dialux_version: Optional[str] = None,
     source_evo: Optional[str] = None,
     source_stf: Optional[str] = None,
+    ir_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """报表 PDF → 结果包（schema v1）。"""
+    """报表 PDF → 结果包（schema v1）。
+
+    ``ir_meta``：可选的 IR ``_meta``（解析器写的）。只搬 ``ceil_h_source`` 这一个键——
+    它说层高是「调用方给的」还是「吃了默认值的假设」。**没有它就不写这个键**：报告层
+    的规则是「没有显式旗标就不印层高假设句」，宁可不写，也不凭 4.0 反推。
+    """
     path = Path(pdf_path)
     pages = [
         {"text": t, "spans": s}
@@ -832,4 +838,9 @@ def extract(
         },
     )
     out["artifacts"]["report_pdf"] = str(path)
+    # 层高来源只搬这一枚键（@parity 的解析器给 config / default / none，
+    # @mode 的 summary 层在把调用方的层高压到空间上时改写成 caller）。
+    source = ir_meta.get("ceil_h_source") if isinstance(ir_meta, dict) else None
+    if isinstance(source, str) and source:
+        out["meta"]["ceil_h_source"] = source
     return out

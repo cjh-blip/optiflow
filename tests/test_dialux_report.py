@@ -607,3 +607,52 @@ def test_workplane_and_point_rows_stay_distinguishable() -> None:
     point = out["points"][0]
     assert point["judged"] == "point"
     assert "uniformity_u0" not in point["illuminance"]
+
+# ---------------------------------------------------------------- 层高来源 → 结果包
+
+# IR 的 `_meta.ceil_h_source` 只有一枚键有资格进报告包的 meta：层高是调用方给的
+# 还是吃了默认值的假设。没有旗标就不写键，报告层也就不印那句假设（#112/#113）。
+
+
+def _extract_with(monkeypatch, **kwargs):
+    import optiflow.adapters.dialux.report as report_mod
+
+    text = SAMPLE_TEXT.read_text(encoding="utf-8")
+    monkeypatch.setattr(report_mod, "pdf_text_by_page", lambda _p: [text])
+    monkeypatch.setattr(report_mod, "pdf_spans", lambda _p: [[]])
+    return report_mod.extract("sample.pdf", **kwargs)
+
+
+def test_extract_copies_ceil_h_source_from_ir_meta(monkeypatch) -> None:
+    """ir_meta 说 default → 包 meta 带旗标，报告因此印出层高假设句。"""
+    from optiflow.report_assembler import assemble_report
+
+    pkg = _extract_with(monkeypatch, ir_meta={"ceil_h_source": "default"})
+    assert pkg["meta"]["ceil_h_source"] == "default"
+    assert "层高未提供" in assemble_report(pkg)
+
+
+def test_extract_without_ir_meta_leaves_the_key_out(monkeypatch) -> None:
+    """没给 ir_meta → meta 里没有这枚键，报告也不凭空印假设句。"""
+    from optiflow.report_assembler import assemble_report
+
+    pkg = _extract_with(monkeypatch)
+    assert "ceil_h_source" not in pkg["meta"]
+    assert "层高未提供" not in assemble_report(pkg)
+
+
+def test_extract_caller_or_config_flag_prints_no_assumption(monkeypatch) -> None:
+    """caller / config = 有人给过这个数 → 旗标照搬，但不印「未提供」。"""
+    from optiflow.report_assembler import assemble_report
+
+    for flag in ("caller", "config"):
+        pkg = _extract_with(monkeypatch, ir_meta={"ceil_h_source": flag})
+        assert pkg["meta"]["ceil_h_source"] == flag
+        assert "层高未提供" not in assemble_report(pkg)
+
+
+def test_extract_ignores_other_ir_meta_keys(monkeypatch) -> None:
+    """只搬这一枚键：IR 的其它 _meta（退化环计数等）不进结果包。"""
+    pkg = _extract_with(monkeypatch, ir_meta={"degenerate_ring_count": 2})
+    assert "ceil_h_source" not in pkg["meta"]
+    assert "degenerate_ring_count" not in pkg["meta"]

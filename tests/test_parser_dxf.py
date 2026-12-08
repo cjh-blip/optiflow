@@ -4,9 +4,16 @@ from pathlib import Path
 from optiflow.adapters.dialux.dxf import ParseConfig, header_insunits_to_units, parse_dxf
 
 
-def test_parse_config_default_ceil_is_not_guessed():
-    """没给层高时不许偷偷写 2.8：宁可让上游要求补填。"""
-    assert ParseConfig().default_ceil_h is None
+def test_parse_config_default_ceil_is_4m_assumption():
+    """缺省层高 = **4 m**（2026-12-08 用户定：缺层高按 4 m 假设，但必须显式）。
+
+    来历：本仓曾把这条默认值私自改成 `None`（违反 AGENTS.md「唯一差异 = 5 行 import」，
+    而门 ⑤ 当时默认跳过）；同步回真相源后是 2.8，又与壳侧 `core.DEFAULT_CEIL_H = 4.0`
+    不一致——两个缺省值就是两处看不见的假设。现在统一 4.0，来源写进 `_meta.ceil_h_source`
+    （见下一条）；壳侧仍会把配置里的 `default_ceil_h` pop 掉并记 assumptions。
+    """
+    assert ParseConfig().default_ceil_h == 4.0
+    assert ParseConfig(default_ceil_h=3.98).default_ceil_h == 3.98
 
 
 def test_parse_config_roundtrip(tmp_path: Path):
@@ -117,3 +124,30 @@ def test_no_bulge_polyline_unchanged_平台仓(tmp_path: Path):
     assert len(rooms) == 1
     assert len(rooms[0]["polygon"]) == 4
     assert abs(_area(rooms[0]["polygon"]) - 32.0) < 1e-6
+
+
+def test_parse_marks_where_the_ceiling_came_from(tmp_path: Path):
+    """`_meta.ceil_h_source`：吃了缺省 → "default"；调用方给了数 → "config"；显式 None → "none"。
+
+    三个值都要在，因为下游（`plan_summary` 的 `ceil_h_source`）靠它区分「配置显式给的数」
+    与「解析器缺省的 4 m」——两者的**值**可以相同（都 4.0），只能靠这个标记分开；一旦合并，
+    调用方的 `--ceil-h` 会被配置里的缺省值静默盖掉。
+    """
+    p = _write_ring(tmp_path, [(0, 0, 0), (8000, 0, 0), (8000, 4000, 0), (0, 4000, 0)], "c.dxf")
+
+    def room(ir):
+        return [s for s in ir["storeys"][0]["spaces"]
+                if not str(s.get("name", "")).startswith("家具_")][0]
+
+    default_ir = parse_dxf(str(p), ParseConfig())
+    assert default_ir["_meta"]["ceil_h_source"] == "default"
+    assert room(default_ir)["ceil_h"] == 4.0                     # 假设，但显式可见
+
+    given = parse_dxf(str(p), ParseConfig(default_ceil_h=3.98))
+    assert given["_meta"]["ceil_h_source"] == "config"
+    assert room(given)["ceil_h"] == 3.98
+
+    explicit_4 = parse_dxf(str(p), ParseConfig(default_ceil_h=4.0))
+    assert explicit_4["_meta"]["ceil_h_source"] == "config"      # 值同缺省，来源不同
+
+    assert parse_dxf(str(p), ParseConfig(default_ceil_h=None))["_meta"]["ceil_h_source"] == "none"
