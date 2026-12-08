@@ -175,8 +175,10 @@ run.checks        # 逐条校验结论（含跨步骤对账）
 }
 ```
 
-工具：`optiflow_capabilities` / `optiflow_pipelines` / `optiflow_plan_lighting` /
-`optiflow_submit` / `optiflow_job_status` / `optiflow_job_result` / `optiflow_job_cancel`。
+工具：23 个，全部由 `src/optiflow/commands.py` 的 `COMMANDS` **运行时派生**，命名 `<域>.<动作>`
+（`furniture.*` / `ir.*` / `plan.*` / `report.*` / `service.*` / `workflow.*`）。新增命令自动出现在
+`tools/list`，所以这里**不再列举清单**——旧版手抄一份，删了 7 个 `optiflow_*` 之后它就成了错的。
+旧名对应的能力：`optiflow_capabilities` → `service.capabilities`，其余六个 → `workflow.*`。
 
 自检：`python -m optiflow.mcp --self-check`
 
@@ -249,6 +251,9 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
     可覆盖；GBK 表外字符会抛 `UnicodeEncodeError`（strict），不静默丢字。
 11. **凹房间支撑（2026-10-08）**：遮挡判定用「线段与房间边求交」（较采样法快 27×）；
     排布仍按外接矩形网格，轮廓外的位置会被剔除并报警（与导出保持一致，有跨步骤护栏兜底）。
+12. **灯库默认内置（2026-12-08）**：`assets/ies/` 自带 26 份厂商 IES，`GUANGSHU_LAMP_LIB`
+    不设即用；设成 `off`（不分大小写）＝明确关闭并如实标「未接入」；设成别的值就**当路径**，
+    路径不通只报原因、**不静默回落到内置库**（否则用户的错路径会被藏起来）。
 
 ## 阶段状态
 
