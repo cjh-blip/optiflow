@@ -72,6 +72,52 @@ def _quantize(p: Point2, tol_mm: float) -> Tuple[int, int]:
     return (int(round(p[0] / t)), int(round(p[1] / t)))
 
 
+def _cluster_endpoints(items: List[Tuple[Tuple[int, int], Point2]],
+                       tol_mm: float) -> Dict[Tuple[int, int], Tuple[int, int]]:
+    """端点聚类：量化格点相距 ≤2 格且原始坐标每轴差距 ≤ tol → 并成同一代表格点。
+
+    为什么需要（2026-12-08，208 布局图实测）
+    --------------------------------------
+    ``_quantize`` 是「四舍五入到 tol 网格」。两个本该重合的点（差 1e-10 的浮点噪声），
+    若恰好骑在网格边界两侧（219 与 218.9999999999999，tol=2.0 → 220 vs 218），会被
+    量化成**相距一个网格的两点** → 拓扑在本来该相连的地方断开。208 十字桌右上模块
+    因此塌掉：``extract_faces_from_line_arc(join_tolerance_mm=2.0)`` 只剩 1 个面，
+    0.5 时 4 个面。
+
+    正确语义是「距离 ≤ tol 视为同一点」。四舍五入最多让同一坐标差 2 格，所以扫
+    ±2 格邻域做并查集；合并判据用 Chebyshev（每轴 ≤ tol，与网格单元格同形），
+    代表格点取字典序最小者，保证聚类结果与输入顺序无关。
+    """
+    t = max(float(tol_mm), 1e-9)
+    parent: Dict[Tuple[int, int], Tuple[int, int]] = {}
+
+    def find(q: Tuple[int, int]) -> Tuple[int, int]:
+        parent.setdefault(q, q)
+        while parent[q] != q:
+            parent[q] = parent[parent[q]]
+            q = parent[q]
+        return q
+
+    def union(a: Tuple[int, int], b: Tuple[int, int]) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    by_cell: Dict[Tuple[int, int], List[Tuple[Tuple[int, int], Point2]]] = defaultdict(list)
+    for q, p in items:
+        by_cell[q].append((q, p))
+
+    for (cx, cy), bucket in by_cell.items():
+        for dx in (-2, -1, 0, 1, 2):
+            for dy in (-2, -1, 0, 1, 2):
+                for q2, p2 in by_cell.get((cx + dx, cy + dy), ()):
+                    for q1, p1 in bucket:
+                        if abs(p1[0] - p2[0]) <= t and abs(p1[1] - p2[1]) <= t:
+                            union(q1, q2)
+
+    return {q: find(q) for q in by_cell}
+
+
 # ---------- 主接口：从 DXF modelspace 抽取 (polygon_mm, handles_note) 列表 ----------
 def _build_edges(
     doc,
@@ -234,11 +280,16 @@ def _build_edges(
     seen_edge_keys: Set[Tuple[Tuple[int, int], Tuple[int, int]]] = set()
     # 直线段补 0 半径，与圆弧段并成同一种 4 元组
     all_segs = [(p0, p1, h, 0.0) for (p0, p1, h) in split_segs] + arc_segs
+    # 端点聚类（修量化边界翻转）：先并查集，再统一用代表格点建边
+    qmap = _cluster_endpoints(
+        [(_quantize(p, join_tolerance_mm), p)
+         for (p0, p1, _h, _r) in all_segs for p in (p0, p1)],
+        join_tolerance_mm)
     for (p0, p1, handle, arc_radius) in all_segs:
         if abs(p0[0] - p1[0]) < 1e-9 and abs(p0[1] - p1[1]) < 1e-9:
             continue  # 零长度边丢弃
-        q0 = _quantize(p0, join_tolerance_mm)
-        q1 = _quantize(p1, join_tolerance_mm)
+        q0 = qmap[_quantize(p0, join_tolerance_mm)]
+        q1 = qmap[_quantize(p1, join_tolerance_mm)]
         if q0 == q1:
             continue  # quantize 后重合，丢弃
         if q0 > q1:
