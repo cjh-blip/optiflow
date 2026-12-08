@@ -136,6 +136,41 @@ def test_beam_angle_is_2x_half_angle_from_the_axis_not_from_the_peak(tmp_path) -
     assert ph.beam_angle_deg is None
 
 
+def test_builtin_library_anchor_is_two_levels_above_the_package_dir() -> None:
+    """内置灯库的锚点是**包目录往上两级**（`<repo>/src/optiflow` → `<repo>`），
+
+    不是「`__file__` 往上两级」——后者会算到 `<repo>/src/assets/ies`，那里什么都没有，
+    而打包时这类错一级正是「exe 起得来、灯库却找不到」的静默形状。
+    """
+    import optiflow.lamp_library as L
+
+    cands = L.candidate_library_paths()
+    pkg_dir = L._PKG_DIR
+    assert cands[0] == pkg_dir.parents[1] / "assets" / "ies" / "lamp_library.json"
+    assert cands[0].is_file(), "内置灯库必须随仓存在"
+    assert cands[1] == pkg_dir.parent / "assets" / "ies" / "lamp_library.json"
+    assert len(cands) >= 2, "扁平/打包布局也要有候选"
+    assert L.default_library_path() == cands[0]
+
+    # 反面：若把锚点写成「__file__ 往上两级」，得到的是 <repo>/src/assets/ies —— 不存在。
+    # 差一级的后果就是打包后「exe 起得来、灯库找不到」，所以这条要钉住。
+    wrong = Path(L.__file__).resolve().parents[1] / "assets" / "ies" / "lamp_library.json"
+    assert not wrong.is_file()
+
+
+def test_missing_builtin_library_reports_every_path_searched(monkeypatch) -> None:
+    """内置灯库不在时，报错里要列出**找过哪几条路**，否则只能靠猜。"""
+    import optiflow.lamp_library as L
+
+    ghost = Path.home() / "_no_such_optiflow_dir" / "assets" / "ies" / "lamp_library.json"
+    monkeypatch.setattr(L, "candidate_library_paths", lambda: [ghost, ghost.with_name("b.json")])
+    monkeypatch.delenv(ENV_KEY, raising=False)
+    lib, why = L.load_lamp_library(None)
+    assert lib is None
+    assert "标库缺失" in why or "灯库缺失" in why
+    assert str(ghost) in why and "b.json" in why
+
+
 def test_declared_but_unreadable_ies_fails_loudly(monkeypatch, tmp_path) -> None:
     """索引声明了配光却一份都读不出来 → 整库报「不可用」并点名原因，不给静默的 0。"""
     (tmp_path / "truncated.ies").write_text("IESNA91\n[MANUFAC] X\n", encoding="utf-8")

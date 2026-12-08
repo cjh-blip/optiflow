@@ -5,7 +5,9 @@
 
 路径解析链（三种情况，语义互不重叠）：
 
-- ``GUANGSHU_LAMP_LIB`` **未设 / 空串** → 仓库内置 ``<repo>/assets/ies/lamp_library.json``；
+- ``GUANGSHU_LAMP_LIB`` **未设 / 空串** → 仓库内置 ``<repo>/assets/ies/lamp_library.json``
+  （取址见 ``candidate_library_paths()``：源码仓里包目录是 ``<repo>/src/optiflow``，
+  所以「内置」＝包目录往上**两级**；打包/扁平布局另有两级候选）；
 - ``GUANGSHU_LAMP_LIB=off``（不分大小写） → **明确关闭**，返回命名的「已关闭」原因
   （报告里如实写「未接入（已用 GUANGSHU_LAMP_LIB=off 明确关闭）」），不是空列表；
 - 其它任何值 → **当作路径**。路径不存在或读不动，只报命名的原因、**一份灯都不加载**，
@@ -34,6 +36,7 @@ import bisect
 import json
 import math
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -51,9 +54,39 @@ INDEX_NAME = "lamp_library.json"
 _PKG_DIR = Path(__file__).resolve().parent
 
 
+def candidate_library_paths() -> List[Path]:
+    """内置灯库的**候选取址**，按优先级排列，第一个存在的胜出。
+
+    三级是三种布局，不是猜：
+
+    1. ``<repo>/assets/ies/``——源码仓（`src/` 布局）：包目录是
+       ``<repo>/src/optiflow``，所以从包目录往上**两级**才到 ``<repo>``。
+       注意不是「从 ``__file__`` 往上两级」，那样会得到 ``<repo>/src``（不存在）。
+    2. ``<root>/assets/ies/``——包直接躺在根下（``<root>/optiflow``），
+       例如把 `optiflow` 拷进一个扁平目录。
+    3. ``<_MEIPASS>/assets/ies/``——PyInstaller 冻结后 ``__file__`` 落在
+       ``_MEIPASS/optiflow/``，此时「上一级」是 ``_MEIPASS``；用第 1 条会算到
+       ``_MEIPASS`` 的父目录（系统临时目录）去，正是「exe 起得来、灯库却找不到」
+       那个静默形状。
+    """
+    out: List[Path] = []
+    parents = _PKG_DIR.parents
+    if len(parents) > 1:
+        out.append(parents[1] / "assets" / "ies" / INDEX_NAME)
+    out.append(_PKG_DIR.parent / "assets" / "ies" / INDEX_NAME)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        out.append(Path(meipass) / "assets" / "ies" / INDEX_NAME)
+    return out
+
+
 def default_library_path() -> Path:
-    """仓库内置灯库索引：``<repo>/assets/ies/lamp_library.json``。"""
-    return _PKG_DIR.parents[1] / "assets" / "ies" / INDEX_NAME
+    """内置灯库索引：取 ``candidate_library_paths()`` 里第一个存在的；都不在时给第一条。"""
+    cands = candidate_library_paths()
+    for path in cands:
+        if path.is_file():
+            return path
+    return cands[0]
 
 
 # ---------------------------------------------------------------- IES 解析
@@ -343,7 +376,8 @@ def load_lamp_library(explicit: Optional[Any] = None) -> Tuple[Optional[Dict[str
     else:
         path = default_library_path()
         if not path.is_file():
-            return None, (f"未接入（内置灯库缺失：{path}；"
+            searched = "、".join(str(p) for p in candidate_library_paths())
+            return None, (f"未接入（内置灯库缺失，找过：{searched}；"
                           f"可设 {ENV_KEY}=<灯库 JSON 路径> 指定别的库）")
 
     try:
