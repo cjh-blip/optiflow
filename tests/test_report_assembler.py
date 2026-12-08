@@ -306,7 +306,8 @@ def test_lamp_mismatch_and_outside_flagged(tmp_path, monkeypatch) -> None:
 
 def test_lamp_absent_keeps_old_table_and_marks(tmp_path, monkeypatch) -> None:
     """未接入：表头不加列、内容与旧版同构，只多一行未接入状态（可发现、不打扰）。"""
-    monkeypatch.delenv("GUANGSHU_LAMP_LIB", raising=False)
+    # v1 起灯库默认内置，要测「未接入」必须显式关掉（GUANGSHU_LAMP_LIB=off）
+    monkeypatch.setenv("GUANGSHU_LAMP_LIB", "off")
     text = assemble_report(copy.deepcopy(PACKAGE), criteria=CRITERIA)
     assert "| 依据（选灯反推） | 灯库校验 |" not in text
     assert "灯库校验：未接入" in text
@@ -351,7 +352,8 @@ def test_lamp_preselect_with_library(tmp_path, monkeypatch) -> None:
 
 def test_lamp_preselect_without_library_keeps_original(tmp_path, monkeypatch) -> None:
     """无库：保留原未取证行，另标未接入（预选型不硬撑）。"""
-    monkeypatch.delenv("GUANGSHU_LAMP_LIB", raising=False)
+    # 同上：显式关闭灯库才等于「无库」
+    monkeypatch.setenv("GUANGSHU_LAMP_LIB", "off")
     pkg = copy.deepcopy(PACKAGE)
     pkg["luminaires"] = []
     text = assemble_report(pkg, criteria=CRITERIA)

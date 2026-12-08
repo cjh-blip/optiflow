@@ -61,6 +61,24 @@ def test_invalid_area_raises_human_readable(index_file):
 
 
 def test_missing_index_raises_human_readable(tmp_path, monkeypatch):
+    # v1 起没有旧式索引会回落到内置灯库；要测「真的一个来源都没有」，必须把灯库也关掉
     monkeypatch.delenv("GUANGSHU_LUM_INDEX", raising=False)
+    monkeypatch.setenv("GUANGSHU_LAMP_LIB", "off")
     with pytest.raises(ValueError, match="灯具库索引"):
         select_for_room(area_m2=16.0, target_lux=500, count=9)
+
+
+def test_default_source_is_builtin_lamp_library(monkeypatch):
+    """不给 index_path：直接用仓库内置灯库，且候选带 IES 逐点照度估计。"""
+    monkeypatch.delenv("GUANGSHU_LUM_INDEX", raising=False)
+    monkeypatch.delenv("GUANGSHU_LAMP_LIB", raising=False)
+    out = select_for_room(area_m2=23.4, target_lux=500, count=9, cct_k=4000, limit=3,
+                          room_w_m=5.2, room_l_m=4.5)
+    assert out["state"]["index_source"] == "lamp_library"
+    assert out["state"]["index_size"] >= 20
+    assert out["candidates"]
+    methods = {c["predicted"]["method"] for c in out["candidates"]}
+    assert methods == {"ies_direct"}                       # 真吃了配光，不是只按流明排
+    lux = [c["predicted"]["e_avg_lux"] for c in out["candidates"]]
+    assert len(set(lux)) == len(lux)                       # 换灯换数字，不是同一个值
+    assert all(x > 0 for x in lux) and min(lux) != max(lux)

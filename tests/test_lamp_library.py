@@ -31,12 +31,23 @@ def _write(tmp_path: Path, doc, name: str = "lamp.json") -> str:
     return str(path)
 
 
-def test_not_configured_is_unevidenced_not_error(monkeypatch) -> None:
-    """没配就是「未接入」，提示里带修复入口，不抛错。"""
+def test_default_library_loads_without_env(monkeypatch) -> None:
+    """v1：不设环境变量也读得到内置灯库（设计链不能靠环境变量才活）。"""
     monkeypatch.delenv(ENV_KEY, raising=False)
     lib, status = load_lamp_library(None)
+    assert status == "ok"
+    assert lib is not None and len(lib["items"]) >= 20
+    assert lib["origin"].endswith("lamp_library.json")
+    assert lib["photometry_ready"] > 0          # 内置库必须带得动真实 IES
+    assert all(r["ies_status"].startswith(("ok", "不可用", "未接入")) for r in lib["items"])
+
+
+def test_explicit_off_is_unevidenced_not_error(monkeypatch) -> None:
+    """想关掉就明确关：GUANGSHU_LAMP_LIB=off → 「未接入」并说清是关掉的，不抛错。"""
+    monkeypatch.setenv(ENV_KEY, "off")
+    lib, status = load_lamp_library(None)
     assert lib is None
-    assert "未接入" in status and ENV_KEY in status
+    assert "未接入" in status and "明确关闭" in status
 
 
 def test_explicit_beats_env(monkeypatch, tmp_path) -> None:
@@ -73,6 +84,71 @@ def test_broken_json_never_raises(monkeypatch) -> None:
         nosku.write_text(json.dumps({"items": [{"flux_lm": 1}]}), encoding="utf-8")
         lib, status = load_lamp_library(str(nosku))
         assert lib is None and "sku" in status
+
+
+def test_env_broken_path_never_falls_back_to_builtin(monkeypatch) -> None:
+    """环境变量指向不存在的路径 → 命名原因 + 一份不加载；**不许静默回落内置库**。"""
+    monkeypatch.setenv(ENV_KEY, r"C:\no\such\dir\lamp_library.json")
+    lib, status = load_lamp_library(None)
+    assert lib is None
+    assert "未接入" in status and "路径不存在" in status
+
+    monkeypatch.setenv(ENV_KEY, "0")            # 只有 off 是关闭哨兵，0 当路径处理
+    lib, status = load_lamp_library(None)
+    assert lib is None and "路径不存在" in status
+
+
+def test_empty_env_means_builtin_default(monkeypatch) -> None:
+    """空串按「没设」处理 → 内置默认库，而不是报错。"""
+    monkeypatch.setenv(ENV_KEY, "   ")
+    lib, status = load_lamp_library(None)
+    assert status == "ok" and lib is not None and lib["total"] >= 20
+
+
+def test_beam_angle_is_2x_half_angle_from_the_axis_not_from_the_peak(tmp_path) -> None:
+    """光束角定义钉死：2×半峰角，从**光轴 θ=0** 量起，不是「峰值角到半峰角的距离×2」。
+
+    这两件事在本库的真实配光上差一倍：几款面板灯的峰值在 θ=11~26°（略呈蝶形），
+    以峰值角为起点会把 78° 的光束角算成 35.7°。
+    """
+    from optiflow.lamp_library import parse_ies
+
+    def build(vertical: str, candela: str) -> Path:
+        p = tmp_path / "probe.ies"
+        p.write_text(
+            "IESNA:LM-63-2002\n[MANUFAC] Probe\nTILT=NONE\n"
+            f"1 -1 1 {len(vertical.split())} 1 1 2 0 0 0\n1 1 10\n"
+            f"{vertical}\n0\n{candela}\n",
+            encoding="utf-8")
+        return p
+
+    # 平顶配光：到 30° 还有 500cd，之后掉下去 → 半峰角 30°，光束角 60°
+    ph = parse_ies(build("0 10 20 30 40", "1000 1000 1000 500 100"))
+    assert ph.beam_angle_deg == 60.0
+
+    # 蝶形配光：峰值在 20°（1000），光轴只有 900 —— 仍按光轴量，还是 60°
+    ph = parse_ies(build("0 10 20 30 40", "900 950 1000 500 100"))
+    assert ph.peak_candela == 1000.0
+    assert ph.beam_angle_deg == 60.0
+
+    # 一路不落半峰（真·漫射）→ None，不硬凑
+    ph = parse_ies(build("0 45 90 135 180", "100 100 100 100 100"))
+    assert ph.beam_angle_deg is None
+
+
+def test_declared_but_unreadable_ies_fails_loudly(monkeypatch, tmp_path) -> None:
+    """索引声明了配光却一份都读不出来 → 整库报「不可用」并点名原因，不给静默的 0。"""
+    (tmp_path / "truncated.ies").write_text("IESNA91\n[MANUFAC] X\n", encoding="utf-8")
+    (tmp_path / "noties.ies").write_text("hello world\n", encoding="utf-8")
+    lib_dir = {"version": "v1", "items": [
+        {"sku": "A", "ies_file": "truncated.ies"},
+        {"sku": "B", "ies_file": "noties.ies"},
+        {"sku": "C", "ies_file": "根本没有这个文件.ies"},
+    ]}
+    lib, status = load_lamp_library(_write(tmp_path, lib_dir, "lamp_library.json"))
+    assert lib is None
+    assert "不可用" in status and "3 条" in status
+    assert "TILT" in status or "不是 IES" in status or "不存在" in status
 
 
 def test_index_lookup_and_order_kept(monkeypatch, tmp_path) -> None:

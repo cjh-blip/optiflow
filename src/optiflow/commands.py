@@ -107,7 +107,7 @@ def _read_json(path: str) -> Any:
 
     不在这里漏裸 `FileNotFoundError`：那是 OSError，不是 ValueError，会一路穿过
     MCP `tools/call` 的 `except (KeyError, ValueError, RuntimeError)`，最后落进
-    `serve_stdio` 的兜底，变成 JSON-RPC **-32603 internal error**——模型看到的是
+    服务器兜底，变成 JSON-RPC **-32603 internal error**——模型看到的是
     「工具崩了」而不是「路径写错了」，于是放弃重试（判据：报错要教下一步）。
     """
     try:
@@ -173,16 +173,26 @@ def _cmd_plan_select_luminaire(*, area_m2: float, target_lux: float,
                                cu: Optional[float] = None, mf: Optional[float] = None,
                                lpd_cap: Optional[float] = None,
                                index_path: Optional[str] = None,
+                               lamp_lib: Optional[str] = None,
+                               room_w_m: Optional[float] = None,
+                               room_l_m: Optional[float] = None,
+                               ceiling_h_m: Optional[float] = None,
+                               workplane_h_m: float = 0.75,
                                limit: int = 5) -> Dict[str, Any]:
     """选灯（库函数 `optiflow.luminaire_selection.select_for_room` 的注册表入口）。
 
-    反推单灯光通量后到灯具库里挑候选；不排灯位、不送灯（送灯走 dialux.real.*）。
+    反推单灯光通量后到灯具库里挑候选，并用候选的真实 IES 配光估算工作面照度；
+    不排灯位、不送灯（送灯走 dialux.real.*）。`index_path`/`lamp_lib` 都不给时
+    用仓库内置灯库（assets/ies/lamp_library.json）。
     """
     from optiflow.luminaire_selection import select_for_room
 
     return select_for_room(area_m2=area_m2, target_lux=target_lux, count=count,
                            cct_k=cct_k, max_power_w=max_power_w, cu=cu, mf=mf,
-                           lpd_cap=lpd_cap, index_path=index_path, limit=limit)
+                           lpd_cap=lpd_cap, index_path=index_path, lamp_lib=lamp_lib,
+                           room_w_m=room_w_m, room_l_m=room_l_m,
+                           ceiling_h_m=ceiling_h_m, workplane_h_m=workplane_h_m,
+                           limit=limit)
 
 
 def _cmd_report_assemble(*, package: Any, criteria: Any = None, price: Any = None,
@@ -440,19 +450,25 @@ _COMMANDS: Tuple[Command, ...] = (
         id="plan.select_luminaire",
         handler=_cmd_plan_select_luminaire,
         group="plan",
-        description=("选灯：面积＋目标照度（＋灯数/色温/功率上限）→ 按单灯光通量匹配的灯具候选；"
-                     "色温与功率是硬筛，流明差距只排序，不排灯位、不送灯"),
-        returns="{candidates[], backcalc, state, evidence}",
+        description=("选灯：面积＋目标照度（＋灯数/色温/功率上限）→ 按单灯光通量匹配的灯具候选，"
+                     "并用候选 IES 配光估算工作面照度；色温与功率是硬筛，流明差距只排序，"
+                     "不排灯位、不送灯"),
+        returns="{candidates[](含 predicted 照度估计), backcalc, state, evidence}",
         params=(
             Param("area_m2", "float", help="房间面积（㎡）"),
             Param("target_lux", "float", help="目标维持平均照度（lx，取项目判据值）"),
             Param("count", "int", required=False, help="预计灯数（选单灯规格必需）"),
             Param("cct_k", "int", required=False, help="色温硬筛（K，如 4000）"),
             Param("max_power_w", "float", required=False, help="单灯功率上限（W）"),
-            Param("cu", "float", required=False, help="利用系数 0~1（缺省 0.6）"),
-            Param("mf", "float", required=False, help="维护系数 0~1（缺省 0.8）"),
+            Param("cu", "float", required=False, help="利用系数 0~1（缺省 0.6；只在降级流明法时用到）"),
+            Param("mf", "float", required=False, help="维护系数 0~1（缺省 0.8；同上）"),
             Param("lpd_cap", "float", required=False, help="LPD 上限 W/㎡"),
-            Param("index_path", "path", required=False, help="灯具库索引 JSON（缺省查环境变量/包内）"),
+            Param("index_path", "path", required=False, help="旧式灯具库索引 JSON（list 格式）；不给则用内置灯库"),
+            Param("lamp_lib", "path", required=False, help="灯库 JSON（缺省用仓库内置 assets/ies/lamp_library.json）"),
+            Param("room_w_m", "float", required=False, help="房间宽（m）；与 room_l_m 都不给时按等面积方形布置"),
+            Param("room_l_m", "float", required=False, help="房间长（m）"),
+            Param("ceiling_h_m", "float", required=False, help="灯具安装高度（m）；缺省 2.8，结果里会标 used_default"),
+            Param("workplane_h_m", "float", required=False, default=0.75, help="工作面高度（m，缺省 0.75）"),
             Param("limit", "int", required=False, default=5, help="候选数量上限"),
         ),
     ),
