@@ -464,3 +464,27 @@ def test_summarize_plan_respects_an_explicit_dont_guess_ceiling(tmp_path):
     assert r2["ceil_h_source"] == "caller"
     assert r2["meta"]["ceil_h_source"] == "caller"
     assert r2["main_room"]["ceiling_h_m"] == pytest.approx(3.98)
+
+
+def test_furniture_exclusion_list_only_applies_to_208():
+    """EXCLUDED_LINEARC 是 208 的人工核对名单，别的图纸不能套。
+
+    2026-12-08 实测：新造的 8×6 示例家具编号撞进 208 名单（002/006/012），
+    白板和两个柜被自动排除、另一个柜反被当桌子。名单必须按主房间 bbox 限图。
+    """
+    from optiflow.plan_summary import _furniture_block
+
+    def mk(w, h, ids):
+        room = {"name": "WALLRING_000", "id": "r",
+                "polygon": [[0, 0], [w, 0], [w, h], [0, h], [0, 0]]}
+        furns = [{"name": f"家具_LINEARC_{i}_X", "id": i, "polygon": [[0, 0]]}
+                 for i in ids]
+        return [room] + furns
+
+    b208 = _furniture_block(mk(11.9, 8.78, ["001", "002", "010"]))
+    assert b208["excluded"] == 2          # 001/002 在名单里
+    assert b208["adopted"] == 1
+
+    b_other = _furniture_block(mk(8.0, 6.0, ["001", "002", "010"]))
+    assert b_other["excluded"] == 0       # 同编号，但不是 208：不许套名单
+    assert b_other["adopted"] == 3

@@ -74,10 +74,38 @@ def calc_surface_excludes() -> dict:
 
     一把口径出口：柜/架（桌面照度不适用）＋ 非桌面构件（白板）。
     这是**产品判断**，不该散落在调用方各写一遍，也不该让解析器按「窄」替人决定。
+
+    注意：只对 208 那张图成立（名单是按 208 的人工核对手工标的）。
+    别的图纸不能套这份名单——见 ``_scoped_excludes``。
     """
     out = {k: "柜/架（非桌面）" for k in EXCLUDED_LINEARC}
     out.update(NON_DESK_LINEARC)
     return out
+
+
+#: 208 图纸的指纹（主房间 bbox，米）：EXCLUDED_LINEARC / NON_DESK_LINEARC 是**按 208
+#: 人工核对手工标的名单**，只允许在 208 上生效。2026-12-08 实测：新造的默认示例
+#: （8×6 小会议室）家具编号恰好撞进 208 名单（002/006/012），白板和两个柜被"自动排除"、
+#: 另一个柜反被当桌子——同一套编号在另一张图上是不同家具。名单必须按图纸限定，
+#: 最终的正解是让用户在界面上勾"哪些不是桌子"（尚待做），限图是当前的止损。
+_208_BBOX = (11.9, 8.78)   # 长 11.9 m × 宽 8.78 m（数据分析摘要_20260630 同源记录值）
+_208_TOL = 0.1
+
+
+def _scoped_excludes(spaces: list) -> tuple:
+    """返回本图适用的 (排除集, 非桌面集)；不是 208 就两套都不套。"""
+    main = max(
+        (s for s in spaces if not str(s.get("name", "")).startswith("家具_")),
+        key=lambda s: len(s.get("polygon") or []), default=None)
+    poly = (main or {}).get("polygon") or []
+    if not poly:
+        return set(), {}
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    if abs(w - _208_BBOX[0]) < _208_TOL and abs(h - _208_BBOX[1]) < _208_TOL:
+        return set(EXCLUDED_LINEARC), dict(NON_DESK_LINEARC)
+    return set(), {}
 
 
 def linearc_short(name: Any) -> str:
@@ -503,9 +531,14 @@ def _ceiling_h(space: Dict[str, Any]) -> Optional[float]:
 
 
 def _furniture_block(spaces: list) -> Dict[str, Any]:
-    """家具双口径：候选 / 采用 / 排除（EXCLUDED_LINEARC 柜、架）＋ id 与名字清单。"""
+    """家具双口径：候选 / 采用 / 排除（EXCLUDED_LINEARC 柜、架）＋ id 与名字清单。
+
+    排除名单只对 208 生效（`_scoped_excludes` 按主房间 bbox 限图）——
+    别的图纸不套 208 那份手工名单，家具一律算候选，由下游（问用户/几何判）再分。
+    """
     furn = [s for s in spaces if str(s.get("name", "")).startswith("家具_")]
-    excluded = [s for s in furn if linearc_short(s.get("name")) in EXCLUDED_LINEARC]
+    excl_set, _ = _scoped_excludes(spaces)
+    excluded = [s for s in furn if linearc_short(s.get("name")) in excl_set]
     return {
         "count": len(furn),
         "adopted": len(furn) - len(excluded),
