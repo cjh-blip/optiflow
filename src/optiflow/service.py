@@ -16,6 +16,7 @@ API 文档里写的就是这个粒度，不假装能瞬间中断。
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -35,6 +36,8 @@ from .pipelines import DEFAULT_PIPELINES, get_pipeline
 from .plan_summary import units_check
 from .project import Project
 from .registry import AdapterRegistry
+
+logger = logging.getLogger(__name__)
 
 
 def capability_to_dict(decl: CapabilityDecl) -> Dict[str, Any]:
@@ -150,6 +153,9 @@ class ServiceJob:
     #: 调用方（测试、界面、脚本）看到 done 后立刻去读盘就会读到旧的。
     #: status() 在终态但本标记为 False 时会同步补写一次，把这个窗口封掉。
     final_persisted: bool = False
+    #: 最近一次落盘失败的原因（None＝没失败）。只进 status() 的内存形状，
+    #: 不进落盘记录——盘上形状变化是红线。
+    persist_error: Optional[str] = None
 
     def steps_view(self) -> List[Dict[str, Any]]:
         """已落地的步骤（运行中就是“到目前为止跑完的”）。"""
@@ -172,6 +178,11 @@ class ServiceJob:
             payload["error"] = self.error
         if self.finished_at is not None:
             payload["elapsed"] = round(self.finished_at - self.started_at, 3)
+        if self.persist_error is not None:
+            # 记录没落进盘：终态照给，但必须带出「这条记录还只在内存里」。
+            # 成功时这两个键根本不出现，所以正常形状一个字都没变。
+            payload["record_persisted"] = False
+            payload["record_error"] = self.persist_error
         return payload
 
 
@@ -369,9 +380,8 @@ class PlatformService:
     def _run_job(self, job: ServiceJob, task: TaskSpec) -> None:
         try:
             if job.cancel_requested:
-                job.status = JobStatus.CANCELLED
-                job.message = "已取消"
-                job.finished_at = time.monotonic()
+                self._publish_terminal(job, status=JobStatus.CANCELLED,
+                                       stage=STAGE_CANCELLED, message="已取消")
                 return
             job.status = JobStatus.RUNNING
             job.stage = STAGE_RUNNING
@@ -384,39 +394,33 @@ class PlatformService:
             # 而盘上可能还停在上一版（这是真问题，不只是测试会抖）。
             self._absorb_run(task, run)
             if run.cancelled:
-                job.status = JobStatus.CANCELLED
-                job.stage = STAGE_CANCELLED
-                job.message = f"已取消（停在步骤 {run.failed_at}）"
+                self._publish_terminal(job, status=JobStatus.CANCELLED,
+                                       stage=STAGE_CANCELLED,
+                                       message=f"已取消（停在步骤 {run.failed_at}）")
             elif run.ok:
-                job.status = JobStatus.DONE
-                job.stage = STAGE_DONE
-                job.percent = 100.0
-                job.message = "流水线完成，校验全部通过"
+                self._publish_terminal(job, status=JobStatus.DONE, stage=STAGE_DONE,
+                                       percent=100.0,
+                                       message="流水线完成，校验全部通过")
             elif run.completed:
-                job.status = JobStatus.DONE
-                job.stage = STAGE_DONE
-                job.percent = 100.0
-                job.message = f"流水线跑完但校验未全过（{len(run.failures)} 条不通过）"
+                self._publish_terminal(job, status=JobStatus.DONE, stage=STAGE_DONE,
+                                       percent=100.0,
+                                       message=f"流水线跑完但校验未全过（{len(run.failures)} 条不通过）")
             else:
-                job.status = JobStatus.FAILED
-                job.stage = STAGE_FAILED
                 # percent 故意不动：失败时停在当前位置，不归零也不跳 100。
                 # 回退到 0 会让人以为重跑了一次。
                 reason = f"：{run.failure_detail}" if run.failure_detail else ""
-                job.message = f"在步骤 {run.failed_at} 停下{reason}"
-            # 项目已经落过盘（在上面的状态判断之前），这里不再重复。
-            # 状态一定就立刻落盘一次，不要只靠 finally：status() 读的是内存，
-            # 调用方看到 done 的那一刻盘上可能还是 running。
-            self._persist(job)
+                self._publish_terminal(job, status=JobStatus.FAILED, stage=STAGE_FAILED,
+                                       message=f"在步骤 {run.failed_at} 停下{reason}")
         except Exception as exc:  # noqa: BLE001 - 后台线程不能把异常吞进黑洞
-            job.status = JobStatus.FAILED
-            job.stage = STAGE_ERROR
             job.error = f"{type(exc).__name__}: {exc}"
-            job.message = job.error
+            self._publish_terminal(job, status=JobStatus.FAILED, stage=STAGE_ERROR,
+                                   message=job.error, error=job.error)
         finally:
-            job.finished_at = time.monotonic()
-            job.finished_wall = time.time()
-            job.final_persisted = self._persist(job)
+            if job.finished_at is None:
+                job.finished_at = time.monotonic()
+            if not job.final_persisted:
+                # 上面那次终态写没成：这里再试一次（status() 也会补），绝不假装写成了。
+                job.final_persisted = self._persist(job)
 
     def _execute(self, job: ServiceJob, task: TaskSpec) -> PipelineRun:
         orchestrator = Orchestrator(self.registry, project=self.project,
@@ -446,19 +450,69 @@ class PlatformService:
             on_run_update=on_run_update,
         )
 
-    def _persist(self, job: ServiceJob) -> bool:
+    def _persist(self, job: ServiceJob,
+                 override: Optional[Dict[str, Any]] = None) -> bool:
         """旁路落盘。没开 state_root 时是空操作。
 
         返回**是否真的写成了**。调用方靠这个返回值决定 final_persisted：
         早先不管成败都置 True，结果写失败一次之后 status() 再也不补写，
         盘上就永远停在 running。
+
+        `override` 用来把「将要公布的终态」先写进盘（见 `_publish_terminal`）：
+        那一刻 job 上还是运行态，直接写盘会写出旧状态。
         """
         if self.job_store is None:
             return False
         try:
-            return self.job_store.save_job(job) is not None
-        except Exception:  # noqa: BLE001 - 落盘失败不该带崩任务
-            return False
+            ok = self.job_store.save_job(job, override=override) is not None
+        except Exception as exc:  # noqa: BLE001 - 落盘失败不该带崩任务
+            ok = False
+            detail = f"{type(exc).__name__}: {exc}"
+        else:
+            detail = None if ok else "写盘失败（JobStore 没写进去，细节见 stderr 日志）"
+        if ok:
+            job.persist_error = None
+        else:
+            job.persist_error = detail
+            logger.warning("任务 %s 的记录没落盘：%s", job.job_id, detail)
+        return ok
+
+    def _publish_terminal(self, job: ServiceJob, *, status: JobStatus, stage: str,
+                          message: str, percent: Optional[float] = None,
+                          error: Optional[str] = None) -> None:
+        """**先落盘、后公布**：终态一旦对外可见，盘上就已经有这条记录。
+
+        反过来的顺序（先设 status 再写盘）会开一个窗口：调用方看到 done 就去读盘，
+        读到的是上一版、甚至没有文件。进程重启后那条任务就变成「不存在」——
+        正是本项目一直在设计掉的那种静默丢失。
+
+        写盘失败时不装成功：终态照常公布（任务确实跑完了，瞒着更糟），
+        但 status() 的返回会带上 record_persisted=false 与原因，
+        并且一直补写，直到真的落盘为止。
+        """
+        if job.finished_at is None:
+            job.finished_at = time.monotonic()
+        if job.finished_wall is None:
+            job.finished_wall = time.time()
+        override: Dict[str, Any] = {
+            "status": status.value,
+            "stage": stage,
+            "message": message,
+            "finished_wall": job.finished_wall,
+            "error": error,
+        }
+        if percent is not None:
+            override["percent"] = round(float(percent), 1)
+
+        landed = self._persist(job, override=override)   # ← 盘上先有终态
+        job.status = status                              # ← 然后才对外可见
+        job.stage = stage
+        job.message = message
+        if percent is not None:
+            job.percent = percent
+        if error is not None:
+            job.error = error
+        job.final_persisted = landed
 
     def load_project(self, project_id: str) -> Project:
         """从磁盘读回项目。内存里就是它的话直接给同一个对象。
@@ -548,9 +602,13 @@ class PlatformService:
         job = self._job(job_id)
         job.cancel_requested = True
         if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+            message = "已请求取消（当前步骤结束后生效）"
+            # 与终态同一条纪律：先落盘、后公布。这条不是「跑完了」，所以不动 finished_*。
+            landed = self._persist(job, override={"status": JobStatus.CANCELLED.value,
+                                                  "message": message})
             job.status = JobStatus.CANCELLED
-            job.message = "已请求取消（当前步骤结束后生效）"
-        self._persist(job)
+            job.message = message
+            job.final_persisted = job.final_persisted or landed
         return job.to_dict()
 
     def plan_of(self, job_id: str) -> Any:

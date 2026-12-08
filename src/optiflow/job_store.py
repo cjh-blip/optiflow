@@ -9,11 +9,24 @@
 """
 from __future__ import annotations
 
+import itertools
 import json
+import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+#: 唯一 tmp 名的序号：同进程同线程也可能连写两次，靠它保证名字不重。
+_TMP_COUNTER = itertools.count()
+
+#: 读方的重试：Windows 上 os.replace 换文件的一瞬间，读会撞共享冲突。
+#: 总预算约 300ms，够跨过一次替换，又不会把「真读不出来」拖成卡死。
+_READ_RETRIES = 5
+_READ_BACKOFF = 0.02
 
 #: 记录格式版本。字段含义变化时 +1。
 SCHEMA_VERSION = 1
@@ -39,7 +52,12 @@ def _atomic_write(path: Path, text: str, *, retries: int = 5) -> None:
     重试几次（总预算 ~300ms）就能盖住测试与界面轮询带来的短时占用。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    # 唯一 tmp 名：同一个 job 会被两个线程同时写（任务线程 ＋ status() 的补写）。
+    # 共用一个 ".tmp" 时两个写者会互相覆盖、甚至删掉对方的临时文件。
+    # 实测（3 写者 + 1 读者 × 3s）主病根在读方（见 load_record 的重试），
+    # 这条是把写方那半边也理顺：谁也不该抢同一个临时文件名。
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}."
+                         f"{next(_TMP_COUNTER)}.tmp")
     last: OSError | None = None
     for attempt in range(retries):
         try:
@@ -59,6 +77,8 @@ class JobStore:
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root) / JOBS_DIR
+        #: 本进程内的写串行化：两次写不会交错，读者拿到的永远是某一次完整的写入。
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------ 路径
     def path_of(self, job_id: str) -> Path:
@@ -73,11 +93,18 @@ class JobStore:
         payload["schema_version"] = SCHEMA_VERSION
         payload["updated_wall"] = time.time()
         path = self.path_of(str(payload["job_id"]))
-        _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
+        with self._lock:
+            _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
         return path
 
-    def save_job(self, job: Any) -> Optional[Path]:
-        """从 ServiceJob 取快照落盘。job 缺字段时降级而不是抛——落盘失败不该带崩任务。"""
+    def save_job(self, job: Any,
+                 override: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+        """从 ServiceJob 取快照落盘。job 缺字段时降级而不是抛——落盘失败不该带崩任务。
+
+        `override` 只覆盖**记录里已有**的键：服务层要把「将要公布的终态」先落盘，
+        而那一刻 job 对象上还是运行态。只认已知键，盘上形状因此不会因为调用方
+        多传东西而长出字段（形状变化是红线）。
+        """
         try:
             record = {
                 "job_id": job.job_id,
@@ -92,9 +119,13 @@ class JobStore:
                 "finished_wall": getattr(job, "finished_wall", None),
                 "error": job.error,
             }
+            if override:
+                record.update({k: v for k, v in override.items() if k in record})
             return self.save_record(record)
-        except (OSError, ValueError, AttributeError):
-            # 落盘是旁路：它坏了不该让正在跑的任务跟着坏。
+        except (OSError, ValueError, AttributeError) as exc:
+            # 落盘是旁路：它坏了不该让正在跑的任务跟着坏——但也不能悄悄坏。
+            logger.warning("任务记录没写成（job %s）：%s: %s",
+                           getattr(job, "job_id", "?"), type(exc).__name__, exc)
             return None
 
     # ------------------------------------------------------------ 读
@@ -102,10 +133,25 @@ class JobStore:
         path = self.path_of(job_id)
         if not path.is_file():
             return None
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
-            return None
+        last: OSError | None = None
+        for attempt in range(_READ_RETRIES):
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except PermissionError as exc:
+                # Windows：os.replace 正在换文件的那一刻，读方会撞上共享冲突。
+                # 「正在换」不是「没有记录」——早先这里直接返回 None，
+                # 于是刚 done 的调用方读到「任务没落盘」，这就是那条 flaky 的真身。
+                last = exc
+                time.sleep(_READ_BACKOFF * (attempt + 1))
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                # 文件在、读不出来：这是「记录坏了」，不是「没有记录」。
+                # 仍返回 None（调用方沿用同一条降级路径），但必须留声。
+                logger.warning("任务记录读不出来（%s）：%s: %s",
+                               path.name, type(exc).__name__, exc)
+                return None
+        logger.warning("任务记录读不出来（%s）：%s: %s（重试 %d 次仍被占用）",
+                       path.name, type(last).__name__, last, _READ_RETRIES)
+        return None
 
     def snapshot(self, job_id: str) -> Optional[Dict[str, Any]]:
         """把落盘记录收敛成 status() 的形状，让调用方不用区分内存与磁盘。"""
