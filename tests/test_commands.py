@@ -52,7 +52,8 @@ def test_plan_summary_via_registry():
     assert r["area_total_m2"] == 116.03
     assert r["luminaires_total"] == 28
     assert r["checks_passed"] == 7                      # 并集：六项 ＋ 轮廓点≥3（刀B）
-    assert r["furniture"]["count"] == 26 and r["main_room"]["points"] == 17  # 刀B 三块语义进契约
+    # 26→25：2026-12-08 解析器同步后，0.00 m² 的退化环不再算一件家具（见 test_plan_summary 同名用例）
+    assert r["furniture"]["count"] == 25 and r["main_room"]["points"] == 17  # 刀B 三块语义进契约
 
 
 def test_report_assemble_via_registry():

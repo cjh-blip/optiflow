@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 import json
 
-from optiflow.report_assembler import assemble_report
+from optiflow.report_assembler import assemble_report, point_rows, workplane_rows
 
 PACKAGE = {
     "meta": {"channel": "report_print_to_pdf + pymupdf_text", "dialux_version": "evo 14"},
@@ -473,3 +473,181 @@ def test_room_level_value_source_also_triggers_prediction() -> None:
     pkg["rooms"][0]["value_source"] = "estimated"
     text = assemble_report(pkg, criteria=CRITERIA)
     assert "预估值" in text
+
+# ---------------------------------------------------------------- 多工作面 / 计算点
+
+# 2026-12-08 用户定的报告口径：「多工作面就是每工作面一个」。数值虚构（红线同前）。
+def _multi_package() -> dict:
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["workplane"] = [
+        {"name": "LINEARC_022", "height_m": 0.75, "edge_zone_m": 0.0,
+         "illuminance": {"avg_lx": 990.0, "target_lx": 300.0, "uniformity_u0": 0.89,
+                          "target_u0": 0.6, "emin_lx": 812.0, "emax_lx": 1050.0,
+                          "uniformity_g2": 0.85},
+         "ugr": None, "grid": None},
+        {"name": "LINEARC_035", "height_m": 0.75, "edge_zone_m": 0.2,
+         "illuminance": {"avg_lx": 512.0, "target_lx": 300.0, "uniformity_u0": 0.71,
+                          "target_u0": 0.6},
+         "ugr": None, "grid": None},
+    ]
+    return pkg
+
+
+def test_multi_workplane_emits_one_row_per_workplane() -> None:
+    """一格一面：两行、各自的名字 / Ē / U₀；没有合并值。"""
+    text = assemble_report(_multi_package(), criteria=CRITERIA)
+    rows = [ln for ln in text.splitlines() if ln.startswith("| LINEARC_")]
+    assert len(rows) == 2
+    assert "LINEARC_022" in rows[0] and "990 lx" in rows[0] and "0.89" in rows[0]
+    assert "LINEARC_035" in rows[1] and "512 lx" in rows[1] and "0.71" in rows[1]
+    assert "751 lx" not in text          # 990/512 的平均值不该凭空出现
+    assert "一格一面" in text
+    # 其余四项指标仍在（UGR / Ra / CCT / LPD），且 Ē/U₀ 不在那张表里重复
+    lines = text.splitlines()
+    head = lines.index("| 指标 | 实测值 | 判据阈值 | 判定 |")
+    assert lines[head + 2].startswith("| 统一眩光值 UGR |")
+    assert "| 维持平均照度 Ē | 990 lx |" not in text
+
+
+def test_workplane_rows_data_layer_carries_name_and_own_values() -> None:
+    rows = workplane_rows(_multi_package(), CRITERIA)
+    assert [r["name"] for r in rows] == ["LINEARC_022", "LINEARC_035"]
+    assert [r["avg_lx"] for r in rows] == [990.0, 512.0]
+    assert [r["uniformity_u0"] for r in rows] == [0.89, 0.71]
+    assert all(r["judged"] == "surface" for r in rows)
+    assert rows[0]["avgVerdict"] == "达标" and rows[0]["u0Threshold"] == "≥ 0.6"
+
+
+def test_single_workplane_table_is_unchanged() -> None:
+    """单工作面仍走原来的六项指标表，不出现逐面表头。"""
+    text = assemble_report(PACKAGE, criteria=CRITERIA)
+    assert "| 指标 | 实测值 | 判据阈值 | 判定 |" in text
+    assert "| 工作面 |" not in text
+    assert "一格一面" not in text
+
+
+_POINTS = [
+    {"name": "点 A", "illuminance": {"avg_lx": 856.0}, "judged": "point"},
+    {"name": "点 B", "illuminance": {"avg_lx": 382.0}, "judged": "point"},
+]
+
+
+def test_point_rows_are_reported_and_carry_no_uniformity() -> None:
+    """计算点进报告：只有 E 的一行，行里没有 uniformity 字段。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["points"] = copy.deepcopy(_POINTS)
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "| 计算点 | E | 判据阈值 | 判定 |" in text
+    assert "| 点 A | 856 lx | ≥ 300 lx | 达标 |" in text
+    assert "| 点 B | 382 lx | ≥ 300 lx | 达标 |" in text
+    assert "不报均匀度" in text
+    rows = point_rows(pkg, CRITERIA)
+    assert [r["judged"] for r in rows] == ["point", "point"]
+    for row in rows:
+        assert not any("uniform" in key for key in row), row
+
+
+def test_report_with_only_points_does_not_fake_a_workplane() -> None:
+    """只有点的报表：不崩，Ē / U₀ 如实写未取证，不写成 0。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg.pop("workplane")
+    pkg["points"] = [{"name": "点 A", "illuminance": {"avg_lx": 856.0}, "judged": "point"}]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "| 点 A | 856 lx | ≥ 300 lx | 达标 |" in text
+    assert "| 维持平均照度 Ē | 未取证 | ≥ 300 lx | —（无实测值） |" in text
+    assert "| 照度均匀度 U₀ | 未取证 | ≥ 0.6 | —（无实测值） |" in text
+
+
+def test_multi_workplane_does_not_lose_ugr() -> None:
+    """UGR 不按面归属：跨面收集后仍取最不利值，逐点标识仍在。"""
+    pkg = _multi_package()
+    pkg["workplane"][0]["ugr"] = [
+        {"point": "计算点 1 (RUG)", "index": "CP1", "ugr_max": 17.4, "target": 19.0},
+        {"point": "计算点 2 (RUG)", "index": "CP2", "ugr_max": 12.1},
+    ]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "| 统一眩光值 UGR | 17.4 | ≤ 19 | 达标 |" in text
+    assert "CP1 计算点 1 (RUG) 17.4" in text
+    assert "UGR 实测值（报表未含眩光计算页）" not in text
+
+# ---------------------------------------------------------------- 假设要印在报告上
+
+def test_package_assumptions_reach_the_report() -> None:
+    """结果包带着人话假设（壳侧假设串/算法侧 LayoutPlan.assumptions）→ 报告里有一节。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["assumptions"] = [
+        "空间 R1 未指定层高，按 4.0 m 计算；层高影响房间指数与利用系数，属于可核对的假设",
+        "配光按半球朗伯近似",
+    ]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "### 假设（可核对）" in text
+    assert "空间 R1 未指定层高，按 4.0 m 计算" in text
+    assert "配光按半球朗伯近似" in text
+
+
+def test_ceil_h_source_default_is_said_out_loud() -> None:
+    """解析器标了 ceil_h_source=default → 报告明写层高是假设，用的是哪个值。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["_meta"] = dict(pkg["meta"], ceil_h_source="default")
+    pkg["rooms"] = [{"id": "R1", "area_m2": 116.03, "height_m": 4.0}]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "层高未提供，按 4 m 假设" in text
+    assert "有实测值请重填" in text
+
+
+def test_disagreeing_ceil_h_sources_say_nothing_rather_than_something_false() -> None:
+    """顶层说 caller、_meta 说 default（解析器留下的旧标注）→ 不印假设句。
+
+    2026-12-08 实测出过这种组合：房间按调用方 5.0 m 算，`_meta` 仍写 default。
+    照 meta 印「层高未提供」就是一句看起来可核对的假话，比沉默更糟。
+    """
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["ceil_h_source"] = "caller"
+    pkg["_meta"] = dict(pkg["meta"], ceil_h_source="default")
+    pkg["rooms"] = [{"id": "R1", "area_m2": 116.03, "height_m": 5.0}]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "假设（可核对）" not in text
+    assert "层高未提供" not in text
+
+
+def test_both_sources_saying_default_is_enough_to_say_it() -> None:
+    """顶层与 _meta 都写 default → 照印，高度取房间里的值。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["ceil_h_source"] = "default"
+    pkg["_meta"] = dict(pkg["meta"], ceil_h_source="default")
+    pkg["rooms"] = [{"id": "R1", "area_m2": 116.03, "height_m": 4.0}]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "层高未提供，按 4 m 假设" in text
+
+
+def test_ceil_h_source_config_does_not_invent_an_assumption() -> None:
+    """层高是调用方给的 → 不编一句「按默认值假设」。没有其它假设就整节不出现。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["_meta"] = dict(pkg["meta"], ceil_h_source="config")
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "假设（可核对）" not in text
+    assert "层高未提供" not in text
+
+
+def test_meta_carried_flag_is_honoured() -> None:
+    """结果包的 ``meta.ceil_h_source == "default"`` 也算显式旗标（#113 的口径）。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["meta"] = dict(pkg["meta"], ceil_h_source="default")
+    pkg["rooms"] = [{"id": "R1", "area_m2": 116.03, "height_m": 4.0}]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "层高未提供，按 4 m 假设" in text
+
+
+def test_assumptions_alone_do_not_manufacture_a_ceiling_claim() -> None:
+    """有假设文本但没有旗标 → 原文照印，但不凭空造一句层高假设。"""
+    pkg = copy.deepcopy(PACKAGE)
+    pkg["assumptions"] = ["配光按半球朗伯近似"]
+    text = assemble_report(pkg, criteria=CRITERIA)
+    assert "配光按半球朗伯近似" in text
+    assert "层高未提供" not in text
+
+
+def test_no_assumption_source_means_no_section() -> None:
+    """两个来源都没有 → 不加一节空的「假设」（单工作面的输出因此不变）。"""
+    text = assemble_report(copy.deepcopy(PACKAGE), criteria=CRITERIA)
+    assert "假设（可核对）" not in text

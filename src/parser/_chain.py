@@ -33,17 +33,23 @@ def arc_to_points(center, radius, start_angle_deg: float, end_angle_deg: float,
         ratio = 1 - ch / r
         ratio = max(-1.0, min(1.0, ratio))
         alpha_rad = 2.0 * math.acos(ratio)
-    # 计算总角（带方向，可能 > 2π 但 ARC 一般 ≤2π）
+    # 计算总角（带方向）
     start = math.radians(start_angle_deg)
     end = math.radians(end_angle_deg)
-    # ARC 按 DXF 约定是 start → end（CCW 方向）
-    delta = end - start
-    # 规范化 delta 到 [-2π, 2π]
+    # DXF 的 ARC 一律是**逆时针**从 start_angle 扫到 end_angle，所以总角必须取
+    # (end - start) mod 2π，不能直接相减 —— 跨 0° 的弧直接减会得到负的大角。
+    #
+    # 208 实测（2026-12-07）：桌面四角各有 r=0.85 的凹弧，其中左下角那条写成
+    # `270° → 0°`，本意是 90° 的弧；直接相减得到 −270°，于是这条弧被采成长弧、
+    # 顶点绕到圆心另一侧，第四块桌面永远合不上，还拼出一个 3.66 m²、跑到房间外
+    # （x=-0.61、y=4.32）的怪环。另外三条弧（0→90、90→180、180→270）本来就是
+    # 正角，所以只有这一块出问题 —— 这也是为什么「四块里只丢了一块」。
     two_pi = 2.0 * math.pi
-    if abs(delta) > two_pi:
-        delta = math.copysign(two_pi, delta)
-    # 若 delta 非常小（接近闭合圆），按整圆处理（一般 ARC 不产生整圆但保险）
-    if abs(delta) < 1e-8:
+    delta = math.fmod(end - start, two_pi)
+    if delta < 0:
+        delta += two_pi
+    # delta ≈ 0：起止角相同，按整圆处理（ARC 一般不产生整圆，保险）
+    if abs(delta) < 1e-12:
         delta = two_pi
 
     steps = max(1, int(math.ceil(abs(delta) / alpha_rad)))
@@ -67,29 +73,17 @@ def _quantize(p: Point2, tol_mm: float) -> Tuple[int, int]:
 
 
 # ---------- 主接口：从 DXF modelspace 抽取 (polygon_mm, handles_note) 列表 ----------
-def extract_rings_from_line_arc(
+def _build_edges(
     doc,
     edge_layers: Set[str],
     join_tolerance_mm: float = 0.5,
-    auto_close_tolerance_mm: float = 1.0,
     split_at_t_junctions: bool = True,
-) -> List[Tuple[List[Point2], str, float]]:
-    """遍历 LINE + ARC，按端点拼出若干闭合环（绘图单位 mm）。
+) -> Tuple[List[Dict[str, Any]], Dict[Tuple[int, int], List[int]]]:
+    """LINE + ARC → 量化后的边表 + 「端点 → 边索引」索引。
 
-    返回：[(polygon_mm_points, handles_note_str, max_arc_radius), ...]
-    max_arc_radius = 该环用到的最大圆弧半径（绘图单位；无弧 = 0.0）。环是墙围还是
-    家具轮廓靠它分：圆形/半圆形房间的面积读出来只有十几平米，会被面积阈值当家具。
-    handles_note 用于去重/ID：拼环时用到的 handles 数量摘要（短 hash）。
-
-    预处理：在 T 形交叉处分割 LINE —— 当一条 LINE 的端点落在另一条 LINE 的
-    中间（而非端点）时，在交叉点把后者分成两段。这解决了"贴墙桌子"问题：
-    桌子垂直边的端点落在墙线上，需要把墙线在交叉处断开才能拼成闭合环。
-
-    `split_at_t_junctions=False` 关掉上面这步（十字交叉分割仍保留），得到「墙线环」：
-    一条完整墙线不再被贴墙家具的端点切碎，环搜索无法在共享端点处拐进家具轮廓，
-    于是拼出的房间环是真实墙围轮廓。代价是靠 T 形接头分隔的子房间拼不出来，
-    所以这只是**额外一轮候选**（见 src/parser/dxf.py::extract_rooms 的墙线环 pass），
-    不替代默认 pass。
+    单独抽出来，是因为拼环（DFS）和拼面（面遍历）要的是同一张平面图：
+    端点吸附、T 形交叉分割、十字交叉分割、重合边去重——这些做错一次就会
+    让两条路径各自错一遍。
     """
     # ---- 阶段 1：收集原始 LINE 和 ARC 段 ----
     raw_lines: List[Tuple[Point2, Point2, str]] = []  # (p0, p1, handle)
@@ -260,13 +254,43 @@ def extract_rings_from_line_arc(
         })
 
     if not edges:
-        return []
-
+        return [], {}
     # endpoint (quantized) → edge 索引列表（用于找邻居）
     index: Dict[Tuple[int, int], List[int]] = defaultdict(list)
     for i, edge in enumerate(edges):
         index[edge["q0"]].append(i)
         index[edge["q1"]].append(i)
+    return edges, index
+
+
+def extract_rings_from_line_arc(
+    doc,
+    edge_layers: Set[str],
+    join_tolerance_mm: float = 0.5,
+    auto_close_tolerance_mm: float = 1.0,
+    split_at_t_junctions: bool = True,
+) -> List[Tuple[List[Point2], str, float]]:
+    """遍历 LINE + ARC，按端点拼出若干闭合环（绘图单位 mm）。
+
+    返回：[(polygon_mm_points, handles_note_str, max_arc_radius), ...]
+    max_arc_radius = 该环用到的最大圆弧半径（绘图单位；无弧 = 0.0）。环是墙围还是
+    家具轮廓靠它分：圆形/半圆形房间的面积读出来只有十几平米，会被面积阈值当家具。
+    handles_note 用于去重/ID：拼环时用到的 handles 数量摘要（短 hash）。
+
+    预处理：在 T 形交叉处分割 LINE —— 当一条 LINE 的端点落在另一条 LINE 的
+    中间（而非端点）时，在交叉点把后者分成两段。这解决了"贴墙桌子"问题：
+    桌子垂直边的端点落在墙线上，需要把墙线在交叉处断开才能拼成闭合环。
+
+    `split_at_t_junctions=False` 关掉上面这步（十字交叉分割仍保留），得到「墙线环」：
+    一条完整墙线不再被贴墙家具的端点切碎，环搜索无法在共享端点处拐进家具轮廓，
+    于是拼出的房间环是真实墙围轮廓。代价是靠 T 形接头分隔的子房间拼不出来，
+    所以这只是**额外一轮候选**（见 src/parser/dxf.py::extract_rooms 的墙线环 pass），
+    不替代默认 pass。
+    """
+    edges, index = _build_edges(doc, edge_layers, join_tolerance_mm,
+                                split_at_t_junctions)
+    if not edges:
+        return []
 
     rings: List[Tuple[List[Point2], str, float]] = []
     seen_ring_hashes: Set[str] = set()  # 按边 idx 集合去重
@@ -375,6 +399,95 @@ def extract_rings_from_line_arc(
         max_arc_radius = max((edges[i]["arc_radius"] for i in path_edges), default=0.0)
         rings.append((poly, _handles_note(path_edges, edges), max_arc_radius))
     return rings
+
+
+def extract_faces_from_line_arc(
+    doc,
+    edge_layers: Set[str],
+    join_tolerance_mm: float = 0.5,
+) -> List[Tuple[List[Point2], str, float]]:
+    """LINE + ARC → **平面图的面**：每个最小闭合区域一个环。
+
+    为什么需要它（2026-12-07，208 布局图实测）
+    -----------------------------------------
+    `extract_rings_from_line_arc` 用 DFS 找「一条能闭合的路径」，返回它**第一次**
+    撞上的那个环。当一块闭合区域被内部线分隔时（桌面被两条中线劈成 4 块、矩形桌
+    中间有一条分隔线），DFS 会绕外圈走一整圈，再沿着内部线走回来 —— 几何上确实
+    闭合了，但那是「外轮廓 + 内部线来回」，不是那个区域的面。208 上观察到三种后果：
+
+      * 正负面积抵消 → 面积算成 0 → 当退化环丢掉（整张桌子消失）；
+      * 面积正好等于两个模块之和 → 建出一块盖住空气的计算面（2.79 m² 併合环）；
+      * 第四块模块连简单环都没被选中，只剩一个跑到房间外的 3.66 m² 怪环。
+
+    面遍历（planar face traversal）没有这个毛病：走到某个顶点后，沿夹角顺序取
+    相邻的那条半条边继续走，每个有界面恰好走一次，天然不会自穿，复杂度 O(E)。
+
+    返回：``[(polygon_units_points, handles_note, max_arc_radius), ...]``
+    只返回**有界面**（有向面积为正）；外轮廓是有向面积为负的那一个，不返回。
+    """
+    edges, _index = _build_edges(doc, edge_layers, join_tolerance_mm, True)
+    if not edges:
+        return []
+
+    q2p: Dict[Tuple[int, int], Point2] = {}
+    for e in edges:
+        q2p.setdefault(e["q0"], e["p0"])
+        q2p.setdefault(e["q1"], e["p1"])
+
+    # 每个顶点的出边，按方向角升序排列；半条边用 (edge_idx, dir) 表示，
+    # dir=0 是 q0→q1，dir=1 是 q1→q0。
+    outgoing: Dict[Tuple[int, int], List[Tuple[float, int, int]]] = defaultdict(list)
+    for i, e in enumerate(edges):
+        p0 = q2p[e["q0"]]
+        p1 = q2p[e["q1"]]
+        ang = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+        outgoing[e["q0"]].append((ang, i, 0))
+        outgoing[e["q1"]].append((ang + math.pi, i, 1))
+    order: Dict[Tuple[int, int], int] = {}
+    for q, lst in outgoing.items():
+        lst.sort(key=lambda t: t[0])
+        for k, (_, ei, d) in enumerate(lst):
+            order[(ei, d)] = k
+
+    def _walk(start: Tuple[int, int]):
+        cycle: List[Tuple[int, int]] = []
+        cur = start
+        limit = 4 * len(edges) + 16
+        for _ in range(limit):
+            cycle.append(cur)
+            ei, d = cur
+            q_to = edges[ei]["q1"] if d == 0 else edges[ei]["q0"]
+            k = order[(ei, 1 - d)]           # 反向半条边在该顶点的位置
+            lst = outgoing[q_to]
+            nxt = lst[(k - 1) % len(lst)]    # 顺时针相邻 → 面在左手侧
+            cur = (nxt[1], nxt[2])
+            if cur == start:
+                return cycle
+        return None
+
+    visited: Set[Tuple[int, int]] = set()
+    faces: List[Tuple[List[Point2], str, float]] = []
+    for i in range(len(edges)):
+        for d in (0, 1):
+            if (i, d) in visited:
+                continue
+            cycle = _walk((i, d))
+            if cycle is None:
+                continue
+            for h in cycle:
+                visited.add(h)
+            poly: List[Point2] = []
+            for h in cycle:
+                ei, hd = h
+                poly.append(edges[ei]["p0"] if hd == 0 else edges[ei]["p1"])
+            if len(poly) < 3:
+                continue
+            if _signed_area(poly) <= 0:
+                continue                      # 外轮廓（有向面积为负）
+            used = [ei for ei, _ in cycle]
+            faces.append((poly, _handles_note(used, edges),
+                          max((edges[ei]["arc_radius"] for ei in used), default=0.0)))
+    return faces
 
 
 def _handles_note(path_edges, edges) -> str:

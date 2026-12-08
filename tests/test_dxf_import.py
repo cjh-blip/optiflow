@@ -47,11 +47,13 @@ def test_import_real_dxf_gives_ir_and_checks(service: PlatformService,
     assert out["ok"] is True
     assert out["summary"]["rooms"] == 1
     assert out["summary"]["rooms_closed"] == 1
-    assert out["summary"]["furniture"] == 26
+    # 26→25：2026-12-08 解析器同步（真相源 B3 面 pass）后，0.00 m² 的 LINEARC_035_E8_4009
+    # 记进 _meta.degenerate_rings，不再冒充一件家具
+    assert out["summary"]["furniture"] == 25
     room = out["rooms"][0]
     assert room["area_m2"] > 100 and room["vertices"] >= 3
     assert room["width_m"] > 0 and room["depth_m"] > 0
-    assert room["furniture"] == 26
+    assert room["furniture"] == 25
     assert all(c["passed"] for c in out["checks"]), out["checks"]
     # 完整 IR 可供确认后直接喂下游
     assert out["ir"]["storeys"][0]["spaces"]

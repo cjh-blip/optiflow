@@ -104,15 +104,20 @@ else
 fi
 
 echo
-echo "== ⑤ 跨仓同图断言（解析器受控收编把关，给 GUANGSHU_DC 才跑）=="
-if [ -n "${GUANGSHU_DC:-}" ]; then
-  if "$PY" scripts/cross_parser_parity.py >/tmp/parity_parser.out 2>&1; then
-    tail -3 /tmp/parity_parser.out | sed 's/^/  /'
+echo "== ⑤ 跨仓同图断言（解析器受控收编把关；没给 GUANGSHU_DC 时脚本自己 exit 2＝未验证）=="
+# 2026-12-08：这里原来是 `if [ -n "$GUANGSHU_DC" ]`——没给变量就整段不调，等于这道门默认没开，
+# 收编副本于是漂了 157 行、208 图纸上多出两个怪环，12 天没人发现。现在无条件调用：脚本自己判
+# 「没验证」并 exit 2，只有真跑过（或调用方显式 --allow-skip / GUANGSHU_PARITY_ALLOW_SKIP=1）才 0。
+"$PY" scripts/cross_parser_parity.py >/tmp/parity_parser.out 2>&1
+_parity_rc=$?
+tail -6 /tmp/parity_parser.out | sed 's/^/  /'
+if [ "$_parity_rc" -ne 0 ]; then
+  if [ "$_parity_rc" -eq 2 ]; then
+    echo "  ✗ 未验证（exit 2）：给 GUANGSHU_DC=<dialux-compiler 仓根> 再跑，或显式放行"
   else
-    echo "  ✗ 收编副本与真相源分叉："; tail -12 /tmp/parity_parser.out | sed 's/^/    /'; FAIL=1
+    echo "  ✗ 未通过（exit $_parity_rc）：分叉先同步真相源，别改 fixture"
   fi
-else
-  echo "  ⚠ 跳过（未给 GUANGSHU_DC —— src/parser 收编副本没与 dialux-compiler 真相源比过）"
+  FAIL=1
 fi
 
 echo

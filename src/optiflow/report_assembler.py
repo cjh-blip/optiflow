@@ -9,6 +9,11 @@
 
 六项指标口径固定，不增不减：维持平均照度 / UGR / U₀ / Ra / CCT / LPD。
 
+工作面口径（2026-12-08 用户决定）：**多工作面就是一个工作面一行**，各自报自己的
+Ē 与 U₀，不合并、不加权、不取最不利（GB 50034 按场所逐行判，标准里没有「把 N 张
+桌面并成一个数」这一步）；单工作面的表格形状与历史逐字相同。计算点另成一行，只有
+E、**没有 U₀ 字段**——evo 不替计算点算均匀度，缺失绝不能看起来像「算出来是 0」。
+
 灯库接入（可选）：灯具选型列表可对灯库 JSON 逐行校验、缺值时按库值补依据；
 路径由参数或环境变量 GUANGSHU_LAMP_LIB 给出，未接入如实标注。
 护栏同 plan.light_backcalc：只校验、不推荐、不排灯位。
@@ -22,7 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from optiflow.lamp_library import load_lamp_library, lookup
 
-__all__ = ["assemble_report", "metrics_rows"]
+__all__ = ["assemble_report", "metrics_rows", "workplane_rows", "point_rows"]
 
 STANDARD = "GB/T 50034-2024"
 
@@ -44,6 +49,51 @@ def _dig(data: Dict[str, Any], path: Sequence[str]) -> Any:
             return None
         cur = cur[key]
     return cur
+
+
+def _workplane_list(pkg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """``workplane`` 既可能是单个工作面 dict，也可能是多个工作面的 list。
+
+    为什么要有这个：报表解析器一格一面时给的是 dict（形状与历史一致），
+    多个工作面时给的是同形状 dict 的 list。这里把两种形态拉平给上层用，
+    但**不合并**它们——合并是产品决定，不是这一层的权力。
+    """
+    wp = pkg.get("workplane")
+    if isinstance(wp, list):
+        return [w for w in wp if isinstance(w, dict)]
+    if isinstance(wp, dict) and wp:
+        return [wp]
+    return []
+
+
+def _point_list(pkg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """计算点行（解析器给的顶层 ``points``）：一个点只有照度，没有均匀度。"""
+    pts = pkg.get("points")
+    if not isinstance(pts, list):
+        return []
+    return [p for p in pts if isinstance(p, dict)]
+
+
+def _ugr_records(pkg: Dict[str, Any]) -> Any:
+    """UGR 记录：单面时与旧口径逐字相同；多面时跨面收集（UGR 不按面归属）。
+
+    多工作面报表里 UGR 块按计算点给（「计算点 n (RUG)」），解析器不把它塞进某一行
+    （那会假装某个面测了这组眩光值），所以这里跨行收集，指标表照旧取最不利值。
+    """
+    faces = _workplane_list(pkg)
+    if len(faces) > 1:
+        recs = [r for f in faces if isinstance(f.get("ugr"), list) for r in f["ugr"]]
+        return recs or None
+    wp = pkg.get("workplane")
+    return wp.get("ugr") if isinstance(wp, dict) else None
+
+
+def _face_name(face: Dict[str, Any], index: int) -> str:
+    """工作面行名：解析器带过来的 name；没有就给序号（12 张桌不能印成 12 个同一个数）。"""
+    name = face.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return f"工作面 {index}"
 
 
 def _criteria_index(criteria: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -283,7 +333,7 @@ def _ugr_point_line(pkg: Dict[str, Any]) -> Optional[str]:
 
     指标表只放最不利值；逐点明细靠这一行落到报告里，否则观察点标识在交付物中无痕。
     """
-    points = _dig(pkg, ("workplane", "ugr"))
+    points = _ugr_records(pkg)
     if not isinstance(points, list):
         return None
     segs: List[str] = []
@@ -313,7 +363,7 @@ def _ugr_point_line(pkg: Dict[str, Any]) -> Optional[str]:
 
 def _metric_value(pkg: Dict[str, Any], metric: Dict[str, Any]) -> Any:
     """取一项指标的实测值。UGR 为点记录列表时取**最不利值**（与报告同口径）。"""
-    value = _dig(pkg, metric["pkg"])
+    value = _ugr_records(pkg) if metric["crit"] == "ugr" else _dig(pkg, metric["pkg"])
     if isinstance(value, list):
         value = max(
             (p.get("ugr_max") for p in value
@@ -355,6 +405,77 @@ def _evidence(rule: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "quote": rule.get("quote"),
         "status": rule.get("status"),
     }
+
+
+def _workplane_row_data(pkg: Dict[str, Any],
+                        crit: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """每个工作面一行：自己的 Ē 与 U₀、各自的判据与判定。"""
+    lux = crit.get("illuminance_avg") or {}
+    u0 = crit.get("uniformity_u0") or {}
+    rows: List[Dict[str, Any]] = []
+    for i, face in enumerate(_workplane_list(pkg), start=1):
+        ill = face.get("illuminance") if isinstance(face.get("illuminance"), dict) else {}
+        avg, u = ill.get("avg_lx"), ill.get("uniformity_u0")
+        rows.append({
+            "name": _face_name(face, i),
+            "judged": "surface",
+            "avg_lx": avg,
+            "avgText": _fmt_num(avg, "lx"),
+            "avgThreshold": _crit_text(lux) if lux else "—（标准未规定）",
+            "avgVerdict": _judge(avg, lux.get("op"), lux.get("value")),
+            "uniformity_u0": u,
+            "u0Text": _fmt_num(u),
+            "u0Threshold": _crit_text(u0) if u0 else "—（标准未规定）",
+            "u0Verdict": _judge(u, u0.get("op"), u0.get("value")),
+        })
+    return rows
+
+
+def _point_row_data(pkg: Dict[str, Any],
+                    crit: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """每个计算点一行：只有 E。
+
+    **没有 uniformity 字段**——不是 0、不是 "-"、不是 "":计算点没有 U₀ 这个数,
+    缺失的键不能让下游读成「均匀度 0」。阈值沿用维持平均照度判据,作参考;
+    均匀度对该点不适用,理由写在报告的那一行注记里。
+    """
+    lux = crit.get("illuminance_avg") or {}
+    rows: List[Dict[str, Any]] = []
+    for i, point in enumerate(_point_list(pkg), start=1):
+        ill = point.get("illuminance") if isinstance(point.get("illuminance"), dict) else {}
+        e = ill.get("avg_lx")
+        name = point.get("name")
+        rows.append({
+            "name": name.strip() if isinstance(name, str) and name.strip() else f"计算点 {i}",
+            "judged": "point",
+            "e_lx": e,
+            "eText": _fmt_num(e, "lx"),
+            "eThreshold": _crit_text(lux) if lux else "—（标准未规定）",
+            "eVerdict": _judge(e, lux.get("op"), lux.get("value")),
+        })
+    return rows
+
+
+def workplane_rows(pkg: Dict[str, Any],
+                   criteria: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """每个工作面一行（数据层，口径＝用户 2026-12-08 的决定：一格一面）。
+
+    返回 ``[{name, judged: "surface", avg_lx, avgText, avgThreshold, avgVerdict,
+    uniformity_u0, u0Text, u0Threshold, u0Verdict}]``，顺序按结果包里的顺序。
+
+    为什么不做加权合并 / 取最不利:GB 50034 按场所逐行判,标准里没有「把 N 张桌面
+    合并成一个 Ē」这一步;加权或取最不利都是凭空造一个标准中不存在的数。
+    """
+    return _workplane_row_data(pkg, _criteria_index(criteria))
+
+
+def point_rows(pkg: Dict[str, Any],
+               criteria: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """每个计算点一行（数据层）：``[{name, judged: "point", e_lx, eText, eThreshold, eVerdict}]``。
+
+    行里**没有** uniformity / uniformity_u0 键:计算点只有照度。
+    """
+    return _point_row_data(pkg, _criteria_index(criteria))
 
 
 def metrics_rows(pkg: Dict[str, Any],
@@ -410,11 +531,113 @@ def _is_prediction_package(pkg: Dict[str, Any]) -> bool:
     return False
 
 
+def _ceiling_note(pkg: Dict[str, Any]) -> Optional[str]:
+    """层高被假设过吗——缺层高这件事必须在报告里说出来，不能藏在默认值里。
+
+    三处旗标（包顶层 / ``meta`` / ``_meta``）**全部**收集，任一为 ``caller`` / ``config``
+    就整句不印，只有全是 ``default`` 才印，数字取 ``rooms[].height_m``（页面上真用的那个数）。
+    **别把它简化回读单一字段**：旗标互相矛盾时，沉默才是对的——一句错的假设比沉默更糟，
+    因为它看起来可核对（2026-12-08 实测出过 meta 说 default、房间却按调用方 5.0 m 算）。
+    没有任何旗标时返回 None，由 ``_assumption_notes`` 只印包里自带的人话 ``assumptions``。
+    """
+    # 两个位置都认：顶层（summary 层写的）与 _meta（解析时写的）。两边都必须说
+    # 「default」才敢印这句话——任何一边说「调用方/配置给了值」，就什么都不说。
+    # 理由：2026-12-08 实测出过 meta 说 default、而房间其实按调用方 5.0 m 算的情形
+    # （@verifier #111）。一句错的假设比沉默更糟，因为它看起来可核对。
+    flags = []
+    top = pkg.get("ceil_h_source")
+    if isinstance(top, str) and top:
+        flags.append(top)
+    for key in ("meta", "_meta"):          # 结果包用 meta，IR 用 _meta，两处都认
+        block = pkg.get(key)
+        if isinstance(block, dict):
+            value = block.get("ceil_h_source")
+            if isinstance(value, str) and value:
+                flags.append(value)
+    if not flags or any(f in ("caller", "config") for f in flags):
+        return None
+    if "default" not in flags:
+        return None
+    heights = sorted({
+        r.get("height_m") for r in (pkg.get("rooms") or [])
+        if isinstance(r, dict) and isinstance(r.get("height_m"), (int, float))
+    })
+    if not heights:
+        return ("层高未提供，按默认值假设（影响房间指数与利用系数；有实测值请重填）")
+    if len(heights) == 1:
+        return (f"层高未提供，按 {_fmt_num(heights[0], 'm')} 假设"
+                "（影响房间指数与利用系数；有实测值请重填）")
+    return (f"层高未提供，各房间按 {_fmt_num(heights[0], 'm')}–{_fmt_num(heights[-1], 'm')} "
+            "默认值假设（影响房间指数与利用系数；有实测值请重填）")
+
+
+def _assumption_notes(pkg: Dict[str, Any]) -> List[str]:
+    """报告要说的假设：结果包自带的人话假设 ＋ 层高是否被假设过。
+
+    为什么两路都认：算法侧把假设放 ``assumptions``（``TaskSpec.extra`` → LayoutPlan），
+    解析侧把「层高是不是默认值」放 ``_meta.ceil_h_source``；两条链目前都没接到报告，
+    所以这里只读、不猜：给了就印，没给就不印。
+    """
+    raw = pkg.get("assumptions")
+    notes = [str(a).strip() for a in raw if str(a).strip()] if isinstance(raw, list) else []
+    ceiling = _ceiling_note(pkg)
+    if ceiling and not any(("层高" in n or "净高" in n) for n in notes):
+        notes.insert(0, ceiling)
+    return notes
+
+
+def _metric_table(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]],
+                  metrics: Sequence[Dict[str, Any]], value_header: str) -> List[str]:
+    """六项指标的 markdown 表（行序＝ ``metrics`` 给的顺序）。"""
+    out = [f"| 指标 | {value_header} | 判据阈值 | 判定 |", "|---|---:|---:|---|"]
+    for metric in metrics:
+        value = _metric_value(pkg, metric)
+        rule = crit.get(metric["crit"]) or {}
+        # 无判据时写「—（标准未规定）」，与 JS 侧 metrics.js 逐字一致（
+        # 2026-10-13 由跨语言一致性断言抓出：原先这里写「—」，两侧措辞不同）。
+        threshold = _crit_text(rule) if rule else "—（标准未规定）"
+        out.append(
+            f"| {metric['label']} | {_fmt_metric_value(pkg, metric, value)} "
+            f"| {threshold or '—（标准未规定）'} | {_judge(value, rule.get('op'), rule.get('value'))} |"
+        )
+    return out
+
+
+def _workplane_table(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> List[str]:
+    """一个工作面一行：Ē 和 U₀ 各自带判据与判定（不合并，不取最不利）。"""
+    out = [
+        "| 工作面 | Ē | 判据阈值 | 判定 | U₀ | 判据阈值 | 判定 |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in _workplane_row_data(pkg, crit):
+        out.append(
+            f"| {row['name']} | {row['avgText']} | {row['avgThreshold']} | {row['avgVerdict']} "
+            f"| {row['u0Text']} | {row['u0Threshold']} | {row['u0Verdict']} |"
+        )
+    return out
+
+
+def _point_table(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> List[str]:
+    """一个计算点一行：只有 E，没有 U₀ 这一列。"""
+    out = ["| 计算点 | E | 判据阈值 | 判定 |", "|---|---:|---:|---:|"]
+    for row in _point_row_data(pkg, crit):
+        out.append(
+            f"| {row['name']} | {row['eText']} | {row['eThreshold']} | {row['eVerdict']} |"
+        )
+    return out
+
+
 def _effect_block(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> str:
     """明效果块。
 
     表头按数据来源切换：实算包写「实测值」，预测包写「预估值」并加一行说明。
     这不是措辞洁癖——两种数的可信度差一个量级，混在一个表头下就是误导。
+
+    工作面一个还是多个，表格形状不同（2026-12-08 用户决定：多工作面就是每工作面
+    一个，不合并）：
+      * 单个工作面 → 原来的六项指标表，逐字不变（调用方与 JS 侧都在依赖它）；
+      * 多个工作面 → 「一格一面」表（每面自己的 Ē 与 U₀）＋ 其余四项指标表。
+    计算点在任何情况下都另起一表：只有 E，没有 U₀ 列。
     """
     predicted = _is_prediction_package(pkg)
     value_header = "预估值" if predicted else "实测值"
@@ -423,31 +646,62 @@ def _effect_block(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> str:
         lines.append("> ⚠ 本表为**算法预估**（未经 DIALux 实算），"
                      "不得作为验收或合规结论依据。")
         lines.append("")
-    lines.append(f"| 指标 | {value_header} | 判据阈值 | 判定 |")
-    lines.append("|---|---:|---:|---|")
-    for metric in _METRICS:
-        value = _metric_value(pkg, metric)
-        rule = crit.get(metric["crit"]) or {}
-        # 无判据时写「—（标准未规定）」，与 JS 侧 metrics.js 逐字一致（
-        # 2026-10-13 由跨语言一致性断言抓出：原先这里写「—」，两侧措辞不同）。
-        threshold = _crit_text(rule) if rule else "—（标准未规定）"
-        lines.append(
-            f"| {metric['label']} | {_fmt_metric_value(pkg, metric, value)} "
-            f"| {threshold or '—（标准未规定）'} | {_judge(value, rule.get('op'), rule.get('value'))} |"
-        )
+    faces = _workplane_list(pkg)
+    multi = len(faces) > 1
+    if not multi:
+        lines.extend(_metric_table(pkg, crit, _METRICS, value_header))
+    else:
+        lines.extend(_workplane_table(pkg, crit))
+        lines.append("")
+        lines.append("> 一格一面：每个工作面各自报 Ē 与 U₀，不合并、不加权、不取最不利"
+                     "——GB 50034 按场所逐行判，标准里没有「把 N 张桌面并成一个数」这一步。")
+        lines.append("")
+        rest = [m for m in _METRICS if m["crit"] not in ("illuminance_avg", "uniformity_u0")]
+        lines.extend(_metric_table(pkg, crit, rest, value_header))
+    points = _point_row_data(pkg, crit)
+    if points:
+        lines.append("")
+        lines.append("> 计算点只报该点照度，不报均匀度——evo 不替计算点计算 U₀；"
+                     "阈值沿用维持平均照度判据，作参考。")
+        lines.append("")
+        lines.extend(_point_table(pkg, crit))
     ugr_line = _ugr_point_line(pkg)
     if ugr_line:
         lines.append("")
         lines.append(ugr_line)
-    illum = _dig(pkg, ("workplane", "illuminance")) or {}
-    extra_bits = []
-    if illum.get("emin_lx") is not None and illum.get("emax_lx") is not None:
-        extra_bits.append(f"E最小 {_fmt_num(illum['emin_lx'], 'lx')} / E最大 {_fmt_num(illum['emax_lx'], 'lx')}")
-    if illum.get("uniformity_g2") is not None:
-        extra_bits.append(f"g2 {illum['uniformity_g2']}")
-    if extra_bits:
+    if multi:
+        bits: List[str] = []
+        for i, face in enumerate(faces, start=1):
+            ill = face.get("illuminance") if isinstance(face.get("illuminance"), dict) else {}
+            seg: List[str] = []
+            if ill.get("emin_lx") is not None and ill.get("emax_lx") is not None:
+                seg.append(f"E最小 {_fmt_num(ill['emin_lx'], 'lx')} / "
+                           f"E最大 {_fmt_num(ill['emax_lx'], 'lx')}")
+            if ill.get("uniformity_g2") is not None:
+                seg.append(f"g2 {ill['uniformity_g2']}")
+            if seg:
+                bits.append(f"{_face_name(face, i)}：" + " / ".join(seg))
+        if bits:
+            lines.append("")
+            lines.append("补充：" + "；".join(bits) + "。")
+    else:
+        illum = _dig(pkg, ("workplane", "illuminance")) or {}
+        extra_bits = []
+        if illum.get("emin_lx") is not None and illum.get("emax_lx") is not None:
+            extra_bits.append(f"E最小 {_fmt_num(illum['emin_lx'], 'lx')} / "
+                              f"E最大 {_fmt_num(illum['emax_lx'], 'lx')}")
+        if illum.get("uniformity_g2") is not None:
+            extra_bits.append(f"g2 {illum['uniformity_g2']}")
+        if extra_bits:
+            lines.append("")
+            lines.append("补充：" + "；".join(extra_bits) + "。")
+    notes = _assumption_notes(pkg)
+    if notes:
         lines.append("")
-        lines.append("补充：" + "；".join(extra_bits) + "。")
+        lines.append("### 假设（可核对）")
+        lines.append("")
+        for note in notes:
+            lines.append(f"- {note}")
     return "\n".join(lines)
 
 
@@ -594,7 +848,7 @@ def _missing_block(pkg: Dict[str, Any], price: Optional[Dict[str, Any]],
         missing.append("价格数据（灯具采购价 / 安装费）")
     if not images:
         missing.append("渲染图 / 伪彩照度图")
-    if _dig(pkg, ("workplane", "ugr")) is None:
+    if _ugr_records(pkg) is None:
         missing.append("UGR 实测值（报表未含眩光计算页）")
     lines.append("**结论**：以上指标均来自 DIALux 导出（机读结果包），AI 只做组织与文字。")
     if _is_prediction_package(pkg):

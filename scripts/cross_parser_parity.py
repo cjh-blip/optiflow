@@ -2,16 +2,20 @@
 """跨仓同图断言（第三刀 · 刀A，2026-10-19）：收编副本与真相源，同 fixtures 双跑逐字相同。
 
 用法：
-    GUANGSHU_DC=<dialux-compiler 仓根> python scripts/cross_parser_parity.py
+    GUANGSHU_DC=<dialux-compiler 仓根> python scripts/cross_parser_parity.py [--allow-skip]
 
 为什么有它：`src/parser/` 是从 `dialux-compiler/src/parser` 受控收编来的副本——
 「今天还没漂」不等于「一直一致」，所以把双跑比对写进推送门（见 `pre_push_check.sh` ⑤），
 两令断言一红就推不动。dc 侧真相源按分工**不动**，发现分叉＝平台侧去同步。
 
-约定（与 metrics_parity 同款）：
-- 未给 `GUANGSHU_DC` → 打印跳过并退出码 0（环境没给就不冒充通过，输出里会明说没跑）；
-- 给了但路径不存在 / 双跑不一致 / 任一侧异常 → 退出码 1，打印第一处分叉。
-- 本脚本不写死任何本机路径（公开仓红线）。
+退出码（2026-12-08 改：跳过不再算通过）
+- 0：真跑过且逐字相同；或给了显式放行（`--allow-skip` / `GUANGSHU_PARITY_ALLOW_SKIP=1`）。
+- 1：给了 `GUANGSHU_DC` 但路径不对 / 双跑分叉 / 任一侧异常。
+- **2：没给 `GUANGSHU_DC` → 没验证**。原来这里退 0 并打印「⚠ 跳过」，于是 2026-11-25 →
+  2026-12-07 那份副本漂了 157 行、208 图纸上多出两个怪环，12 天没人发现——「跳过」和「通过」
+  退出码相同，就是这类缺陷的成因（同门第 ③ 类的教训见 AGENTS.md 推送门）。
+
+本脚本不写死任何本机路径（公开仓红线）。
 """
 from __future__ import annotations
 
@@ -24,6 +28,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent          # optiflow 仓根
 FIXTURE_NAMES = ("sample_room.dxf", "sample_lighting.dxf")
 CFG_NAME = "sample_parse_config.json"
+
+EXIT_OK = 0
+EXIT_DIVERGED = 1
+EXIT_NOT_VERIFIED = 2
+
+#: 显式放行的开关名，与 `GUANGSHU_*` 环境变量约定一致。
+ALLOW_SKIP_ENV = "GUANGSHU_PARITY_ALLOW_SKIP"
 
 # 同一段抽数姿势，只有 import 行不同（平台 = 受控收编副本；dc = 真相源）
 _RUNNER = '''
@@ -68,15 +79,32 @@ def _first_divergence(a: str, b: str) -> str:
     return f"长度不同：本仓 {len(a)} 字符 / 真相 {len(b)} 字符；末段：本仓 …{a[-80:]!r} vs 真相 …{b[-80:]!r}"
 
 
-def main() -> int:
+def _skip_allowed(argv: list) -> bool:
+    """显式放行：`--allow-skip` 或 `GUANGSHU_PARITY_ALLOW_SKIP=1`。没写就不能算通过。"""
+    if "--allow-skip" in argv:
+        return True
+    flag = os.environ.get(ALLOW_SKIP_ENV, "").strip().lower()
+    return flag in {"1", "true", "yes", "on"}
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     dc_env = os.environ.get("GUANGSHU_DC", "").strip()
     if not dc_env:
-        print("⚠ 跳过：未给 GUANGSHU_DC（收编副本与真相源的同图比对本次没跑）")
-        return 0
+        notice = ("未验证：收编副本与真相源的同图比对**没有跑**（没给 GUANGSHU_DC）。"
+                  "这不是通过——它只是没人跑过。")
+        if _skip_allowed(argv):
+            print(f"⚠ {notice}已按 --allow-skip / {ALLOW_SKIP_ENV}=1 显式放行。")
+            return EXIT_OK
+        print(f"✗ {notice}")
+        print("  真跑：GUANGSHU_DC=<dialux-compiler 仓根> python scripts/cross_parser_parity.py")
+        print(f"  临时放行（并写进提交说明）：加 --allow-skip，或 {ALLOW_SKIP_ENV}=1")
+        return EXIT_NOT_VERIFIED
+
     dc_root = Path(dc_env).expanduser().resolve()
     if not (dc_root / "src" / "parser" / "dxf.py").is_file():
         print(f"✗ GUANGSHU_DC 指向的仓不对：{dc_root} 下没有 src/parser/dxf.py")
-        return 1
+        return EXIT_DIVERGED
 
     print("════ 跨仓同图断言：src/parser（受控收编） vs dialux-compiler/src/parser（真相源）")
     print(f"  本仓 = {HERE.name}    真相源 = {dc_root.name}")
@@ -115,11 +143,11 @@ def main() -> int:
             print(f"  ⚠ 底稿差异：{name} 两仓 fixture 字节不同（不影响上面逐字比对，但要知道）")
 
     if checked == 0:
-        print("✗ 一组都没比成（fixtures 缺失）")
-        return 1
+        print("✗ 一组都没比成（fixtures 缺失）——同样算没验证")
+        return EXIT_DIVERGED
     print(f"════ {checked} 组双跑全部逐字相同" if not failures
           else f"════ {checked} 组里 {failures} 组分叉——先同步真相源再推")
-    return 1 if failures else 0
+    return EXIT_DIVERGED if failures else EXIT_OK
 
 
 if __name__ == "__main__":
