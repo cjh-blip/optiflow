@@ -59,7 +59,7 @@
 
 
 > ⚠️ 判退出码时**别把脚本接进管道**（`if script | tail; then` 判的是 `tail` 的状态，会把门的结果遮住）；要截输出就 `set -o pipefail`。
-推之前必须过：`bash scripts/pre_push_check.sh`（① 关键词扫：本机路径硬拦、项目名公开仓硬拦 ② 全量测试 ③ 跨语言断言 ④ ruff——**版本绑 `ruff==0.15.1`**（requirements.txt 同款）；0.17 起默认规则变更会报 800+ 条，**禁止靠加宽配置做绿**，装错了先降级再跑 ⑤ 跨仓同图断言：`src/parser` 收编副本 vs `dialux-compiler/src/parser` 真相源，同 fixtures 双跑逐字相同，给 `GUANGSHU_DC` 才跑、分叉即红）。
+推之前必须过：`bash scripts/pre_push_check.sh`（① 关键词扫：本机路径硬拦、项目名公开仓硬拦 ② 全量测试 ③ 跨语言断言 ④ ruff——**版本绑 `ruff==0.15.1`**（requirements.txt 同款）；0.17 起默认规则变更会报 800+ 条，**禁止靠加宽配置做绿**，装错了先降级再跑 ⑤ 跨仓同图断言：`src/parser` 收编副本 vs `dialux-compiler/src/parser` 真相源，同 fixtures 双跑逐字相同；**无条件调用**（2026-12-08 起不再包 `if`），没给 `GUANGSHU_DC` 时脚本自己 exit 2 ＝「未验证」，按不过处理；分叉即红）。
 门不过就不推。**首推教训**：本机路径与项目名曾提交进历史，改工作区无用 —— 必须改历史才干净。
 
 ## 目录关系（别搞混）
