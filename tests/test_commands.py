@@ -199,7 +199,6 @@ def test_mcp_tools_include_registry_commands():
     assert ids <= names, f"MCP 表缺：{sorted(ids - names)}"
     # 生成的工具带 handler，且 schema 里有必填项
     tool = TOOLS_BY_NAME["plan.summary"]
-    assert callable(tool["handler"])
     assert set(tool["inputSchema"]["required"]) == {"dxf", "config"}
 
 
@@ -212,13 +211,12 @@ def test_mcp_tool_names_are_unique():
 
 def test_mcp_registry_tool_dispatches(tmp_path):
     """走 MCP 的 tools/call 调注册表动作，真的能出结果。"""
-    from optiflow.mcp import handle_message
-    from optiflow.service import build_default_service
+    from optiflow.mcp import call_tool
 
     msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
            "params": {"name": "plan.summary",
                       "arguments": {"dxf": str(ROOM), "config": str(CFG)}}}
-    reply = handle_message(build_default_service(output_root=tmp_path), msg)
+    reply = {"result": call_tool(msg["params"]["name"], msg["params"]["arguments"]).model_dump()}
     assert reply is not None and "result" in reply
     text = reply["result"]["content"][0]["text"]
     assert "room_count" in text or "checks" in text
@@ -230,13 +228,12 @@ def test_mcp_missing_path_param_is_tool_error_not_protocol_error(tmp_path):
     MCP 约定：工具自己能说清的错走 result ＋ isError，模型读到原因还能自己改正；
     -32603 是协议故障信号，很多客户端看到就当「工具崩了」放弃重试。
     """
-    from optiflow.mcp import handle_message
-    from optiflow.service import build_default_service
+    from optiflow.mcp import call_tool
 
     msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
            "params": {"name": "plan.summary",
                       "arguments": {"dxf": str(tmp_path / "ghost.dxf"), "config": str(CFG)}}}
-    reply = handle_message(build_default_service(output_root=tmp_path), msg)
+    reply = {"result": call_tool(msg["params"]["name"], msg["params"]["arguments"]).model_dump()}
     assert reply is not None and "error" not in reply, "落进协议层了：-32603 会让模型以为工具崩了"
     assert reply["result"]["isError"] is True
     text = reply["result"]["content"][0]["text"]

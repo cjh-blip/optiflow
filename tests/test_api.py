@@ -11,7 +11,6 @@
 """
 from __future__ import annotations
 
-import io
 import json
 import time
 import urllib.error
@@ -23,7 +22,7 @@ import pytest
 
 from optiflow.api import create_server, serve_in_thread
 from optiflow.job import JobStatus
-from optiflow.mcp import TOOLS_BY_NAME, _public_tools, handle_message, lighting_task, serve_stdio
+from optiflow.mcp import TOOLS_BY_NAME, _public_tools
 from optiflow.service import PlatformService, build_default_registry, build_default_service
 from optiflow.shell import PAGE_PATH, content_type_for, page_html
 
@@ -330,173 +329,23 @@ def test_server_can_bind_remote_only_when_asked(service: PlatformService) -> Non
 
 
 # ============================================================ MCP
-
-
-def _call(service: PlatformService, method: str, params: Optional[Dict[str, Any]] = None,
-          request_id: Any = 1) -> Optional[Dict[str, Any]]:
-    message: Dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
-    if params is not None:
-        message["params"] = params
-    return handle_message(service, message)
-
-
-def _tool(service: PlatformService, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-    response = _call(service, "tools/call", {"name": name, "arguments": arguments})
-    assert response is not None
-    result = response["result"]
-    return {"isError": result["isError"],
-            "payload": json.loads(result["content"][0]["text"])}
-
-
-def test_mcp_initialize_echoes_protocol_version(service: PlatformService) -> None:
-    response = _call(service, "initialize", {"protocolVersion": "2024-11-05"})
-    assert response["result"]["protocolVersion"] == "2024-11-05"
-    assert response["result"]["serverInfo"]["name"] == "optiflow"
-    assert "tools" in response["result"]["capabilities"]
-
-
-def test_mcp_notifications_get_no_response(service: PlatformService) -> None:
-    assert handle_message(service, {"jsonrpc": "2.0",
-                                    "method": "notifications/initialized"}) is None
-
-
-def test_mcp_ping(service: PlatformService) -> None:
-    assert _call(service, "ping")["result"] == {}
-
-
-def test_mcp_tools_list_is_well_formed(service: PlatformService) -> None:
-    tools = _call(service, "tools/list")["result"]["tools"]
-    names = [t["name"] for t in tools]
-    assert "optiflow_plan_lighting" in names
-    assert "optiflow_capabilities" in names
-    for tool in tools:
-        # description 必须是字符串：写成元组会被序列化成 JSON 数组，违反 MCP schema，
-        # 而 MCP 客户端只会告诉你「工具有问题」，不会告诉你哪里有问题。
-        assert isinstance(tool["description"], str), tool["name"]
-        assert tool["description"], f"{tool['name']} 没有描述，agent 不知道什么时候用"
-        assert isinstance(tool["inputSchema"], dict)
-        assert tool["inputSchema"]["type"] == "object"
-        assert "handler" not in tool, "对外清单不该泄露内部 handler"
-    # 整个清单必须能原样过一遍 JSON（元组/自定义对象都会在这里露馅）
-    assert json.loads(json.dumps({"tools": tools}, ensure_ascii=False))["tools"] == tools
-
-
-def test_mcp_capabilities_tool_surfaces_limits(service: PlatformService) -> None:
-    payload = _tool(service, "optiflow_capabilities", {})["payload"]
-    for cap in payload["capabilities"]:
-        assert cap["limits"]
-
-
-def test_mcp_plan_lighting_tool_end_to_end(service: PlatformService) -> None:
-    outcome = _tool(service, "optiflow_plan_lighting",
-                    {"width": 9.57, "depth": 12.97, "flux": 3000.0,
-                     "target_lux": 500.0})
-    assert outcome["isError"] is False
-    payload = outcome["payload"]
-    assert payload["ok"] is True
-    assert [s["adapter"] for s in payload["steps"]] == ["lumen", "dialux"]
-    plan_step = payload["steps"][0]
-    metrics = {m["name"]: m["value"] for m in plan_step["metrics"]}
-    assert metrics["uniformity_u0"] >= 0.6
-    assert plan_step["raw"]["assumptions"]
-    assert Path(payload["steps"][1]["artifacts"]["stf"]).exists()
-
-
-def test_mcp_async_tools_round_trip(service: PlatformService) -> None:
-    submitted = _tool(service, "optiflow_submit",
-                      {"pipeline": "lighting_plan", "task": TASK})["payload"]
-    job_id = submitted["job_id"]
-    deadline = time.monotonic() + 90
-    while True:
-        status = _tool(service, "optiflow_job_status", {"job_id": job_id})["payload"]
-        if status["status"] in ("done", "failed", "cancelled"):
-            break
-        assert time.monotonic() < deadline, "超时"
-        time.sleep(0.05)
-    assert status["status"] == "done"
-    result = _tool(service, "optiflow_job_result", {"job_id": job_id})["payload"]
-    assert result["ok"] is True
-
-
-def test_mcp_unknown_tool_is_an_error_content(service: PlatformService) -> None:
-    """工具名错了返回 isError 的 content，不是 JSON-RPC 错误——
-    这样 agent 能读到「有哪些工具可用」并自己纠正。"""
-    outcome = _tool(service, "no_such_tool", {})
-    assert outcome["isError"] is True
-    assert "available" in outcome["payload"]
-
-
-def test_mcp_bad_arguments_are_error_content(service: PlatformService) -> None:
-    outcome = _tool(service, "optiflow_plan_lighting", {"width": 5.0})
-    assert outcome["isError"] is True
-    assert "error" in outcome["payload"]
-
-
-def test_mcp_nonphysical_arguments_are_rejected(service: PlatformService) -> None:
-    outcome = _tool(service, "optiflow_plan_lighting",
-                    {"width": -3.0, "depth": 4.0, "flux": 3000.0})
-    assert outcome["isError"] is True
-    assert "必须为正" in outcome["payload"]["error"]
-
-
-def test_mcp_unknown_method_is_jsonrpc_error(service: PlatformService) -> None:
-    response = _call(service, "bogus/method")
-    assert response["error"]["code"] == -32601
-    assert "bogus/method" in response["error"]["message"]
-
-
-def test_mcp_bad_jsonrpc_version_is_rejected(service: PlatformService) -> None:
-    response = handle_message(service, {"jsonrpc": "1.0", "id": 1, "method": "ping"})
-    assert response["error"]["code"] == -32600
-
-
-def test_mcp_non_object_message_is_rejected(service: PlatformService) -> None:
-    response = handle_message(service, ["not", "an", "object"])
-    assert response["error"]["code"] == -32600
-
-
-def test_mcp_stdio_round_trip(service: PlatformService) -> None:
-    """真的走一遍 stdio 循环：喂两行、收官一行、通知不回。"""
-    lines = [
-        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
-        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-    ]
-    stdin = io.StringIO("\n".join(lines) + "\n")
-    stdout = io.StringIO()
-    assert serve_stdio(service, stdin=stdin, stdout=stdout) == 0
-    responses = [json.loads(line) for line in stdout.getvalue().splitlines() if line]
-    assert [r["id"] for r in responses] == [1, 2]
-
-
-def test_mcp_stdio_survives_a_malformed_line(service: PlatformService) -> None:
-    """一行坏消息不能杀掉服务。"""
-    stdin = io.StringIO("{not json\n" +
-                        json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}) + "\n")
-    stdout = io.StringIO()
-    serve_stdio(service, stdin=stdin, stdout=stdout)
-    responses = [json.loads(line) for line in stdout.getvalue().splitlines() if line]
-    assert responses[0]["error"]["code"] == -32700
-    assert responses[1]["id"] == 7 and responses[1]["result"] == {}
-
+#
+# 2026-12-08：mcp.py 换成官方 SDK，手写协议（handle_message / serve_stdio /
+# lighting_task）连同 7 个 optiflow_* 工具一起删除。这一段原本 17 个测试钉的都是
+# 已删实现；意图没丢，已搬到线上路径 tests/test_mcp_stdio.py（真起子进程走 stdio）：
+#   服务端握手与协议回显 / 通知不回 / ping / 工具清单形状 / capabilities·limits /
+#   plan_lighting 端到端 / 异步 submit·status·result / unknown tool /
+#   缺必填参数 / 非物理参数 / unknown method(-32601) / 坏 jsonrpc(-32600) /
+#   非对象消息 / stdio 往返 / 坏行不杀服务(-32700) / lighting_task 翻译。
+# 「布灯端到端」与「异步 workflow」不再经 MCP 复测：工具已删，能力本身在
+# test_plan_summary / test_workflow 里另有覆盖。
+#
+# 下面这条仍成立，也仍能在本模块内验：对外清单 == 内部工具表（活视图，每次现算）。
 
 def test_mcp_tool_registry_matches_public_list() -> None:
     public = {t["name"] for t in _public_tools()}
     assert public == set(TOOLS_BY_NAME)
 
-
-def test_lighting_task_translation() -> None:
-    task = lighting_task({"width": 6.0, "depth": 4.0, "flux": 2500.0})
-    assert task["kind"] == "layout"
-    space = task["spaces"][0]
-    assert space["geometry"]["outline"] == [
-        {"x": 0.0, "y": 0.0}, {"x": 6.0, "y": 0.0},
-        {"x": 6.0, "y": 4.0}, {"x": 0.0, "y": 4.0}]
-    assert space["reflectance"]["ceiling"] == 0.70
-    assert task["constraints"][0]["target"] == 500.0
-    assert task["extra"]["flux"] == 2500.0
-    with pytest.raises(ValueError, match="必须为正"):
-        lighting_task({"width": 0.0, "depth": 4.0, "flux": 2500.0})
 
 
 def test_jobstatus_values_are_stable() -> None:
