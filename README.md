@@ -16,7 +16,11 @@
 
 适配器统一契约五方法：`capabilities / submit / status / result / cancel`。
 
-![架构总览](docs/architecture.png)
+![光枢五段链：图纸进、报告出](docs/pipeline.png)
+
+第 ② 段「校验」的核对图长这样——`示例_小会议室` 真跑出来的，房间 5 点 / 48.0 m² / 9 件家具 / 12 灯位：
+
+![核对图](docs/overlay.png)
 
 ## 快速开始
 
