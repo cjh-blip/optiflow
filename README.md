@@ -231,7 +231,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 
 1. **干净 clone 会少跑 2 条测试**：`test_exporter_stf.py` 有两条 `skipif` 依赖 `build/` 产物
    （`room_layout.json` / `test_room_1.stf`），而 `build/` 在 `.gitignore` 里。是 skip，不是失败。
-   实测：本机全量 `456 passed / 3 skipped`（2026-10-28）；干净 clone 会再少跑这 2 条。
+   实测：本机全量 `762 passed / 10 skipped`（2026-12-09，83 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
 2. **`.gitattributes` 强制 `*.stf` 保持 LF**：本机 `core.autocrlf=true`，CRLF 会让按字节比对的
    判卷基准在干净 clone 里假红（实测 2506B vs 2384B），已加防护并复测通过。
 3. **双 pythonpath 将长期保留**：`pyproject.toml` 同时挂 `"src"` 与 `"."`。被搬测试的
