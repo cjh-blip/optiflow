@@ -59,6 +59,14 @@
         "kind": { "type": "string", "enum": ["point", "linear", "area", "unknown"], "description": "灯具几何类型，由解析器按 DXF 图元显式声明，下游禁止靠 symbol 前缀反推。point=点光源（筒灯/射灯，来自 CIRCLE）；linear=线性灯具/灯带（长宽比 >= 3 的 RECT）；area=面板灯（长宽比 < 3 的 RECT）；unknown=解析器判不了（如 INSERT 块引用，块名不携带几何）。" },
         "dims": { "type": "object", "description": "实测尺寸，单位毫米，供目录选型匹配。point 给 radius_mm；linear/area 给 w_mm 与 h_mm。", "properties": { "radius_mm": { "type": "number", "exclusiveMinimum": 0 }, "w_mm": { "type": "number", "exclusiveMinimum": 0 }, "h_mm": { "type": "number", "exclusiveMinimum": 0 } }, "additionalProperties": true },
         "mount": { "type": "string", "enum": ["recessed", "surface", "pendant", "wall", "floor", "other"] },
+        "z_override": { "type": "boolean" },
+        "ceiling_zone_id": { "type": "string" },
+        "rotation": {
+          "oneOf": [
+            { "type": "number" },
+            { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          ]
+        },
         "params": { "type": "object", "additionalProperties": true },
         "attrs": { "type": "object", "additionalProperties": true }
       },
@@ -85,10 +93,40 @@
     "Opening": {
       "type": "object",
       "properties": {
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["window", "door", "opening", "skylight"] },
         "type": { "type": "string" },
         "polygon": { "$ref": "#/definitions/Polygon" },
+        "center": { "$ref": "#/definitions/Point2" },
+        "width_m": { "type": "number", "exclusiveMinimum": 0 },
         "height": { "type": "number" },
-        "transmittance": { "type": "number", "minimum": 0, "maximum": 1 }
+        "sill_h": { "type": "number", "minimum": 0 },
+        "transmittance": { "type": "number", "minimum": 0, "maximum": 1 },
+        "reflectance": { "type": "number", "minimum": 0, "maximum": 1 },
+        "opaque": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "CeilingZone": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "polygon": { "$ref": "#/definitions/Polygon" },
+        "height_m": { "type": "number", "exclusiveMinimum": 0 },
+        "reflectance": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "SurfaceReflectances": {
+      "type": "object",
+      "properties": {
+        "ceiling": { "type": "number", "minimum": 0, "maximum": 1 },
+        "wall": { "type": "number", "minimum": 0, "maximum": 1 },
+        "floor": { "type": "number", "minimum": 0, "maximum": 1 },
+        "shading": { "type": "number", "minimum": 0, "maximum": 1 },
+        "curtain": { "type": "number", "minimum": 0, "maximum": 1 },
+        "window_no_daylight": { "type": "number", "minimum": 0, "maximum": 1 }
       },
       "additionalProperties": true
     },
@@ -112,6 +150,8 @@
         "floor_reflect": { "type": "number", "minimum": 0, "maximum": 1 },
         "wall_reflect": { "type": "number", "minimum": 0, "maximum": 1 },
         "ceil_reflect": { "type": "number", "minimum": 0, "maximum": 1 },
+        "surface_reflectances": { "$ref": "#/definitions/SurfaceReflectances" },
+        "ceiling_zones": { "type": "array", "items": { "$ref": "#/definitions/CeilingZone" } },
         "openings": { "type": "array", "items": { "$ref": "#/definitions/Opening" } }
       },
       "additionalProperties": true

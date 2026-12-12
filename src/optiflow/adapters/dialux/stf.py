@@ -400,16 +400,34 @@ def _room_lines(key: str, space: Dict[str, Any], ring: Ring, height: float) -> L
         f"Name={_clean(space.get('name') or space.get('id') or key)}",
         f"Description={_clean(space.get('id'))}",
         f"Height={_fmt(height)}",
-        f"NrPoints={len(ring)}",
     ]
+    luminaires = space.get("luminaires", []) or []
+    nr_lums = len(luminaires)
+
+    from optiflow.interior_context import extract_room_reflectances, resolve_luminaire_z
+
+    refl = extract_room_reflectances(space)
+    for r_key, stf_key in (("ceiling", "R_Ceiling"), ("wall", "R_Wall"), ("floor", "R_Floor")):
+        if r_key in refl:
+            lines.append(f"{stf_key}={_fmt(refl[r_key])}")
+
+    lines.append(f"NrPoints={len(ring)}")
     # 房间地板固定在 Z=0（MVP2 单层；多层抬高留后续）
     lines += [f"Point{i}={_fmt(x)} {_fmt(y)} 0" for i, (x, y) in enumerate(ring, start=1)]
     # MVP3：灯具行在前、计数在后（对照 STF-Exporter Command.cs：先 Lum 行，
     # 后 NrLums/NrStruct/NrFurns）。旧实现把 NrLums 放前面且 Lum 行格式错误。
-    luminaires = space.get("luminaires", []) or []
-    nr_lums = len(luminaires)
     if nr_lums:
-        lines += _luminaire_lines(luminaires)
+        zones = space.get("ceiling_zones") or []
+        if zones:
+            resolved_lums = []
+            for lum in luminaires:
+                z_val, _ = resolve_luminaire_z(lum, space, height)
+                lum_copy = dict(lum)
+                lum_copy["z"] = z_val
+                resolved_lums.append(lum_copy)
+            lines += _luminaire_lines(resolved_lums)
+        else:
+            lines += _luminaire_lines(luminaires)
     lines += ["NrStruct=0", f"NrLums={nr_lums}", "NrFurns=0"]
     return lines
 
