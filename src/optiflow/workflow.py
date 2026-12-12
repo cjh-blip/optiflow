@@ -380,6 +380,49 @@ class WorkflowService:
 
         return self._mutate(run_id, apply).to_dict()
 
+    # ------------------------------------------------------------ A2 断点续跑
+    def reopen_for_resume(
+        self,
+        run_id: str,
+        *,
+        reason: str = "",
+        allow_failed: bool = False,
+    ) -> Dict[str, Any]:
+        """显式把 interrupted / ready（或显式允许的 failed）重开为 ready，记审计回执。"""
+        def apply(manifest: RunManifest) -> None:
+            manifest.reopen_for_resume(reason=reason, allow_failed=allow_failed)
+
+        return self._mutate(run_id, apply).to_dict()
+
+    def plan_resume(self, run_id: str, *, pdf_gate=None) -> Dict[str, Any]:
+        """只读核查产物与 .evo 容器硬证据，返回五步续跑计划（不改 manifest）。"""
+        from .resume import inspect_resume_state
+
+        manifest = self.get(run_id)
+        art_dir = self.store.artifact_dir(run_id)
+        return inspect_resume_state(manifest, art_dir, pdf_gate=pdf_gate)
+
+    def resume(
+        self,
+        run_id: str,
+        executor: Callable[[str, Dict[str, Any]], Optional[Dict[str, Any]]],
+        *,
+        dry_run: bool = False,
+        allow_failed: bool = False,
+        pdf_gate=None,
+    ) -> Dict[str, Any]:
+        """执行 A2 五步产物级断点续跑（支持 dry_run 预览）。"""
+        from .resume import execute_resume
+
+        return execute_resume(
+            self,
+            run_id,
+            executor,
+            dry_run=dry_run,
+            allow_failed=allow_failed,
+            pdf_gate=pdf_gate,
+        )
+
     # ------------------------------------------------------------ 取消
     def cancel(self, run_id: str, reason: str = "用户请求取消") -> Dict[str, Any]:
         """请求取消。解析中会在导入前后停下；停在确认门时立即取消。"""

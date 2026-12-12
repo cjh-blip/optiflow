@@ -713,6 +713,35 @@ class RunManifest(BaseModel):
         self.error = reason or None
         self._event("status", RunStatus.INTERRUPTED.value, reason)
 
+    def reopen_for_resume(
+        self,
+        reason: str = "",
+        *,
+        pid: Optional[int] = None,
+        started_at: Optional[float] = None,
+        allow_failed: bool = False,
+    ) -> int:
+        """从 interrupted / ready（或显式 allow_failed 时的 failed）显式重开用于 A2 断点续跑。"""
+        allowed = {RunStatus.INTERRUPTED, RunStatus.READY}
+        if allow_failed:
+            allowed.add(RunStatus.FAILED)
+        if self.status not in allowed:
+            raise ValueError(
+                f"运行 {self.run_id} 当前状态为 {self.status.value}，不允许断点续跑"
+            )
+        resume_count = int(self.details.get("resume_count") or 0) + 1
+        note = reason.strip() or f"第 {resume_count} 次断点续跑"
+        self.status = RunStatus.READY
+        self.error = None
+        self.details.pop("activity", None)
+        self.pid = pid if pid is not None else os.getpid()
+        self.started_at = started_at if started_at is not None else time.time()
+        self.details["resume_count"] = resume_count
+        self._event("status", RunStatus.READY.value, note)
+        self.record_receipt("resume", True, detail=note)
+        self._touch()
+        return resume_count
+
     def to_dict(self) -> Dict[str, Any]:
         return self.model_dump(mode="json")
 
