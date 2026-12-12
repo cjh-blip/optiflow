@@ -57,8 +57,72 @@ DUPLICATE_POSITION_TOLERANCE_M = 0.05
 #: 每个运行目录里的清单文件名。
 MANIFEST_NAME = "manifest.json"
 
+#: 单实例后端锁文件名（落在 runs/ 下，防止第二个服务误标在途运行为 interrupted）。
+SERVER_LOCK_NAME = ".server.lock"
+
 #: 产物子目录名。
 ARTIFACTS_DIR = "artifacts"
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """只读检查给定 PID 是否仍存活（纯 stdlib，不拉起任何控制台子进程）。"""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            k32.GetExitCodeProcess.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+
+            process_query_limited = 0x1000
+            still_active = 259
+            err_access_denied = 5
+
+            handle = k32.OpenProcess(process_query_limited, False, pid)
+            if not handle:
+                return ctypes.get_last_error() == err_access_denied
+            try:
+                code = wintypes.DWORD(0)
+                if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return False
+                return code.value == still_active
+            finally:
+                k32.CloseHandle(handle)
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _active_server_lock_pid(root: Path) -> Optional[int]:
+    """若 runs/.server.lock 记录着另一个仍存活的后端进程，返回其 PID；否则返回 None。"""
+    lock_path = root / SERVER_LOCK_NAME
+    if not lock_path.is_file():
+        return None
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("active", True):
+        return None
+    pid = data.get("pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    return pid if _pid_is_alive(pid) else None
 
 
 def _now() -> datetime:
@@ -786,6 +850,9 @@ class ManifestStore:
         拿不到进程启动时刻时退回只看 pid（已知边界）。
         """
         me = pid if pid is not None else os.getpid()
+        holder = _active_server_lock_pid(self.root)
+        if holder is not None and holder != me:
+            return []
         process_start = (process_started_at if process_started_at is not None
                          else current_process_started_at())
         touched: List[str] = []
@@ -833,6 +900,7 @@ __all__ = [
     "QuantityMismatch",
     "Receipt",
     "RUNS_DIR",
+    "SERVER_LOCK_NAME",
     "RunEvent",
     "RunManifest",
     "RunStatus",
