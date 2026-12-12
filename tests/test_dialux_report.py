@@ -656,3 +656,31 @@ def test_extract_ignores_other_ir_meta_keys(monkeypatch) -> None:
     pkg = _extract_with(monkeypatch, ir_meta={"degenerate_ring_count": 2})
     assert "ceil_h_source" not in pkg["meta"]
     assert "degenerate_ring_count" not in pkg["meta"]
+
+
+
+def test_real_four_line_point_layout_with_height_and_no_uniformity() -> None:
+    """真机 4 行计算点版式（含高度行与 CP 索引）可抽取，且无 uniformity 键。"""
+    text = "计算点 1\n水平照度\n高度: 1.200 m\n843 lx\nCP1\n"
+    out = parse_report_text(text)
+    assert len(out["points"]) == 1
+    pt = out["points"][0]
+    assert pt["name"] == "计算点 1"
+    assert pt["illuminance"] == {"avg_lx": 843.0}
+    assert pt["height_m"] == 1.2
+    assert pt["judged"] == "point"
+    assert not any("uniform" in k for k in pt) and not any("uniform" in k for k in pt["illuminance"])
+
+
+def test_multipage_duplicate_workplanes_dedupe_and_support_cs_without_edge() -> None:
+    """多页报表重复印出多工作面（且自定义面省略边缘区、用 CS1 索引）时按索引去重并保留面名。"""
+    cs_block = (
+        "LINEARC_022\n直角照度 (自适应)\n高度: 0.750 m\n"
+        "990 lx\n(≥ 300 lx)\n812 lx\n1050 lx\n0.89\n(≥ 0.60)\n0.85\nCS1\n"
+    )
+    out = parse_report_text(_CALC_ROW + cs_block + "\n" + _CALC_ROW + cs_block)
+    wps = out["workplane"]
+    assert isinstance(wps, list) and len(wps) == 2
+    assert [w["name"] for w in wps] == ["工作面", "LINEARC_022"]
+    assert [w["illuminance"]["avg_lx"] for w in wps] == [512.0, 990.0]
+    assert wps[1]["edge_zone_m"] is None
