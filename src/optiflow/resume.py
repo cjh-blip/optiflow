@@ -42,12 +42,15 @@ def default_pdf_gate(pdf_path: Path) -> Tuple[bool, str]:
     try:
         import fitz  # type: ignore
 
-        doc = fitz.open(str(path))
         try:
-            pages = len(doc)
-            chars = sum(len(page.get_text("text") or "") for page in doc)
-        finally:
-            doc.close()
+            doc = fitz.open(str(path))
+            try:
+                pages = len(doc)
+                chars = sum(len(page.get_text("text") or "") for page in doc)
+            finally:
+                doc.close()
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{path.name} PDF 解析失败：{exc}"
         if pages < 2 or chars < 200:
             return False, f"{path.name} 仅 {pages} 页 / {chars} 字（需 >=2 页且 >=200 字）"
         return True, f"{pages} 页 / {chars} 字"
@@ -57,9 +60,12 @@ def default_pdf_gate(pdf_path: Path) -> Tuple[bool, str]:
     try:
         from pypdf import PdfReader  # type: ignore
 
-        reader = PdfReader(str(path))
-        pages = len(reader.pages)
-        chars = sum(len((p.extract_text() or "")) for p in reader.pages)
+        try:
+            reader = PdfReader(str(path))
+            pages = len(reader.pages)
+            chars = sum(len((p.extract_text() or "")) for p in reader.pages)
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{path.name} PDF 解析失败：{exc}"
         if pages < 2 or chars < 200:
             return False, f"{path.name} 仅 {pages} 页 / {chars} 字（需 >=2 页且 >=200 字）"
         return True, f"{pages} 页 / {chars} 字"
