@@ -6,7 +6,7 @@
 - 平台角色：工具集（对外暴露能力），编排交给 AI agent；平台另置统一入口
 - 计划文档：`plans/20260910_光学软件统一平台骨架_计划.md`（计划库）
 
-> **当前版本口径：光枢 v0.6.6（2026-12-09）** —— 本仓此状态与 [optiflow-app v0.6.6](https://github.com/cjh-blip/optiflow-app/releases/tag/v0.6.6) 发布件、`dialux-compiler` `632eb88` 同批验证（真机四步全绿，`Ē=516 lx`）。
+> **版本口径**：桌面端正式发布为 [optiflow-app v0.9.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v0.9.0)；本仓最新 GitHub Release 为 `v0.6.6`（2026-12-09），`feat/v0.7-line-compose` 分支持续演进中（详见 [CHANGELOG.md](CHANGELOG.md)）。
 
 ## 架构一句话
 
