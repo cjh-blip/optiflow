@@ -11,6 +11,7 @@
 """
 
 from ..geometry import point_in_polygon, polygon_area
+from .dimming import optimize_dali_dimming, optimize_room_dimming
 from .engine import ALGO_LIMITS, LayoutPlan, plan_layout
 from .layout import DEFAULT_SHR_LIMIT, GridLayout, plan_grid, spacing_violation
 from .lumen import (
@@ -22,7 +23,15 @@ from .lumen import (
     room_index,
     uf_lookup,
 )
+from .photometry_eval import (
+    CALIBRATION_STATUS,
+    PREDICTED_DISCLAIMER,
+    build_response_matrix,
+    evaluate_ies_field,
+    screen_lamp_library,
+)
 from .uniformity import (
+    IesDistribution,
     Lambertian,
     PhotoFixture,
     UniformityReport,
@@ -34,18 +43,25 @@ from .uniformity import (
 
 __all__ = [
     "ALGO_LIMITS",
+    "CALIBRATION_STATUS",
     "DEFAULT_MAINTENANCE_FACTOR",
     "DEFAULT_SHR_LIMIT",
     "DEFAULT_WORK_PLANE",
     "GridLayout",
+    "IesDistribution",
     "Lambertian",
     "LayoutPlan",
+    "PREDICTED_DISCLAIMER",
     "PhotoFixture",
     "UniformityReport",
     "UtilizationOutOfRange",
     "average_illuminance",
+    "build_response_matrix",
     "evaluate",
+    "evaluate_ies_field",
     "fixture_count",
+    "optimize_dali_dimming",
+    "optimize_room_dimming",
     "plan_grid",
     "plan_layout",
     "point_in_polygon",
@@ -53,6 +69,7 @@ __all__ = [
     "point_illuminance",
     "room_index",
     "sampling_grid",
+    "screen_lamp_library",
     "spacing_violation",
     "uf_lookup",
     "uniformity_report",

@@ -20,11 +20,15 @@ d 是灯具到该点的距离。多点照度 = 各灯贡献之和。
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+import math
+from pathlib import Path
+from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
 
 from ..geometry import point_in_polygon
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..lamp_library import Photometry
 
 Point2 = Tuple[float, float]
 
@@ -47,12 +51,161 @@ class Distribution:
     def direct_illuminance(self, r: float, h: float) -> float:
         """水平距离 r、净高 h 处由本灯具单独产生的照度（lx）。"""
         d = math.hypot(r, h)
+        if d <= 0.0:
+            return 0.0
         cos_gamma = h / d
         gamma = math.degrees(math.atan2(r, h))
         return self.intensity(gamma) * cos_gamma / (d * d)
 
+    def direct_illuminance_at(
+        self,
+        dx: float,
+        dy: float,
+        h: float,
+        c0_deg: float = 0.0,
+    ) -> float:
+        """相对灯位水平偏移 (dx, dy)、净高 h、C0 朝向 c0_deg 处的直接照度（lx）。"""
+        return self.direct_illuminance(math.hypot(dx, dy), h)
+
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<{type(self).__name__}>"
+
+
+class IesDistribution(Distribution):
+    """基于真实 LM-63 IES 配光表的三维非对称插值配光（支持标量与 NumPy 向量化）。"""
+
+    def __init__(self, photometry: "Photometry") -> None:
+        import numpy as np
+
+        self.photometry = photometry
+        verts = tuple(float(v) for v in photometry.vertical_angles)
+        horiz = tuple(float(h) for h in photometry.horizontal_angles)
+        if not verts or not horiz or not photometry.candela:
+            raise ValueError("Photometry 缺少垂直角、水平角或发光强度表")
+
+        self._verts = np.asarray(verts, dtype=np.float64)
+        cand = np.asarray(photometry.candela, dtype=np.float64)
+        max_h = max(horiz)
+        if len(horiz) == 1:
+            self._sym_mode = "axial"
+            self._horiz = np.asarray(horiz, dtype=np.float64)
+            self._cand = cand
+        elif max_h <= 90.0 + 1e-6:
+            self._sym_mode = "quadrant"
+            self._horiz = np.asarray(horiz, dtype=np.float64)
+            self._cand = cand
+        elif max_h <= 180.0 + 1e-6:
+            self._sym_mode = "bilateral"
+            self._horiz = np.asarray(horiz, dtype=np.float64)
+            self._cand = cand
+        else:
+            self._sym_mode = "full"
+            if horiz[-1] < 360.0 - 1e-6:
+                self._horiz = np.asarray(horiz + (horiz[0] + 360.0,), dtype=np.float64)
+                self._cand = np.vstack([cand, cand[0:1, :]])
+            else:
+                self._horiz = np.asarray(horiz, dtype=np.float64)
+                self._cand = cand
+
+    @classmethod
+    def from_ies_file(cls, path: str | Path) -> "IesDistribution":
+        from ..lamp_library import parse_ies_cached
+
+        return cls(parse_ies_cached(path))
+
+    @property
+    def lumens(self) -> float:
+        return float(self.photometry.lumens)
+
+    @property
+    def input_watts(self) -> Optional[float]:
+        return self.photometry.input_watts
+
+    def intensity_vectorized(self, theta_deg, phi_deg):
+        """纯 NumPy 双线性插值 I(theta, phi)，支持任意广播形状。"""
+        import numpy as np
+
+        theta = np.asarray(theta_deg, dtype=np.float64)
+        phi = np.asarray(phi_deg, dtype=np.float64)
+        flat_t = theta.ravel()
+        flat_p = np.mod(phi.ravel(), 360.0)
+
+        if self._sym_mode == "axial":
+            folded = np.full_like(flat_p, float(self._horiz[0]))
+        elif self._sym_mode == "quadrant":
+            p = np.where(flat_p > 180.0, 360.0 - flat_p, flat_p)
+            folded = np.where(p > 90.0, 180.0 - p, p)
+        elif self._sym_mode == "bilateral":
+            folded = np.where(flat_p > 180.0, 360.0 - flat_p, flat_p)
+        else:
+            h0 = float(self._horiz[0])
+            folded = np.where(flat_p < h0, flat_p + 360.0, flat_p)
+
+        verts = self._verts
+        horiz = self._horiz
+        cand = self._cand
+        v_min = float(verts[0])
+        v_max = float(verts[-1])
+        in_range = (flat_t >= v_min - 1e-9) & (flat_t <= v_max + 1e-9)
+
+        if verts.size == 1:
+            vi0 = np.zeros(flat_t.shape, dtype=np.intp)
+            vi1 = vi0
+            vf = np.zeros(flat_t.shape, dtype=np.float64)
+        else:
+            tc = np.clip(flat_t, v_min, v_max)
+            vi0 = np.clip(np.searchsorted(verts, tc, side="right") - 1, 0, verts.size - 2)
+            vi1 = vi0 + 1
+            va = verts[vi0]
+            vb = verts[vi1]
+            vspan = vb - va
+            vf = np.where(vspan > 0.0, (tc - va) / np.where(vspan > 0.0, vspan, 1.0), 0.0)
+
+        if horiz.size == 1:
+            hi0 = np.zeros(folded.shape, dtype=np.intp)
+            hi1 = hi0
+            hf = np.zeros(folded.shape, dtype=np.float64)
+        else:
+            hc = np.clip(folded, float(horiz[0]), float(horiz[-1]))
+            hi0 = np.clip(np.searchsorted(horiz, hc, side="right") - 1, 0, horiz.size - 2)
+            hi1 = hi0 + 1
+            ha = horiz[hi0]
+            hb = horiz[hi1]
+            hspan = hb - ha
+            hf = np.where(hspan > 0.0, (hc - ha) / np.where(hspan > 0.0, hspan, 1.0), 0.0)
+
+        c00 = cand[hi0, vi0]
+        c01 = cand[hi0, vi1]
+        c10 = cand[hi1, vi0]
+        c11 = cand[hi1, vi1]
+        interp_v0 = c00 + (c01 - c00) * vf
+        interp_v1 = c10 + (c11 - c10) * vf
+        out = interp_v0 + (interp_v1 - interp_v0) * hf
+        out = np.where(in_range, out, 0.0)
+        return out.reshape(np.broadcast_shapes(theta.shape, phi.shape))
+
+    def intensity(self, gamma_deg: float, c_plane_deg: float = 0.0) -> float:
+        import numpy as np
+
+        val = self.intensity_vectorized(np.array([gamma_deg]), np.array([c_plane_deg]))
+        return float(val[0])
+
+    def direct_illuminance_at(
+        self,
+        dx: float,
+        dy: float,
+        h: float,
+        c0_deg: float = 0.0,
+    ) -> float:
+        if h <= 0.0:
+            return 0.0
+        r = math.hypot(dx, dy)
+        d = math.hypot(r, h)
+        if d <= 0.0:
+            return 0.0
+        gamma = math.degrees(math.atan2(r, h))
+        phi = (math.degrees(math.atan2(dy, dx)) - float(c0_deg)) % 360.0
+        return self.intensity(gamma, phi) * (h / d) / (d * d)
 
 
 @dataclass(frozen=True)
@@ -83,16 +236,25 @@ class Lambertian(Distribution):
 
 @dataclass(frozen=True)
 class PhotoFixture:
-    """计算用的灯具：位置 + 距【工作面】的净高 + 配光。"""
+    """计算用的灯具：位置 + 距【工作面】的净高 + 配光 + 可选朝向/调光/功率。"""
 
     x: float
     y: float
     height: float
     distribution: Distribution
+    c0_deg: float = 0.0
+    dimming: float = 1.0
+    power_w: Optional[float] = None
+    group_id: Optional[str] = None
+    label: str = ""
 
     def __post_init__(self) -> None:
         if self.height <= 0:
             raise ValueError(f"灯具距工作面的净高必须为正：{self.height}")
+        if not (0.0 <= float(self.dimming) <= 1.0):
+            raise ValueError(f"调光系数 dimming 必须在 [0, 1] 之间：{self.dimming}")
+        if self.power_w is not None and float(self.power_w) < 0.0:
+            raise ValueError(f"单灯功率不能为负：{self.power_w}")
 
 
 # 射线法提到 optiflow/geometry.py（适配器也要用，不能再各自实现一份）
@@ -156,13 +318,16 @@ def _segment_blocked(ax: float, ay: float, bx: float, by: float,
 
 def point_illuminance(px: float, py: float, fixtures: Sequence[PhotoFixture],
                       walls: Optional[Sequence[Point2]] = None) -> float:
-    """工作面上一点的总照度（lx）= 各灯贡献之和。walls 非空时剔除被墙挡住的灯。"""
+    """工作面上一点的总照度（lx）= 各灯贡献之和（含调光与 C0 朝向）。walls 非空时剔除被墙挡住的灯。"""
     total = 0.0
     for f in fixtures:
-        r = math.hypot(px - f.x, py - f.y)
+        if f.dimming <= 0.0:
+            continue
         if walls is not None and _segment_blocked(f.x, f.y, px, py, walls):
             continue
-        total += f.distribution.direct_illuminance(r, f.height)
+        total += float(f.dimming) * f.distribution.direct_illuminance_at(
+            px - f.x, py - f.y, f.height, f.c0_deg,
+        )
     return total
 
 
