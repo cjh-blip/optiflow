@@ -1093,3 +1093,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 新增 `src/optiflow/self_correct.py`、`tests/test_v140_self_correct.py`，壳侧接入 `POST /api/meta/self_correct` 与 `tests/test_v140_self_correct_api.py`。
 - 反向验证：构造不可收敛算例（2 盏 100 lm / 100 m² / 500 lx），实测 2 轮（`<= 3`）强制止停并输出 L2 跃迁方案，零死循环且已确认磁盘产物逐字节未改。
 
+### v1.5.0 —— 跨项目经验账本 ✅
+- 新增 `src/optiflow/lessons_memory.py`、`tests/test_v150_lessons_memory.py`，壳侧接入 `GET/POST /api/meta/lessons`（+ `dispatch_delete`）与 `tests/test_v150_lessons_api_and_privacy.py`。
+- 验证完整 CRUD、标签匹配、`advisory_only=True` 软提示约束及打包黑名单零用户记忆泄漏断言。
+

@@ -3,6 +3,14 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.5.0 — 2026-12-14
+
+与 `optiflow-app v1.5.0` 同批落地元认知 M5 跨项目经验账本（`optiflow.lessons_memory`）。
+
+### 主要变化
+
+- **跨项目经验账本（`BASE/memory/lessons_ledger.json`）**：纯 JSON 原子读写，按 `room_type` / `lamp_model` / `ies_sha256` / `ceiling_type` 做确定性标签匹配；支持置顶/忽略/删除，恒标 `advisory_only=True, hard_filter=False`，绝不写入仓库目录。
+
 ## v1.4.0 — 2026-12-14
 
 与 `optiflow-app v1.4.0` 同批落地元认知 M3b 有界自纠偏状态机（`optiflow.self_correct`）。
