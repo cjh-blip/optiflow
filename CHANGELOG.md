@@ -3,6 +3,15 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.4.0 — 2026-12-14
+
+与 `optiflow-app v1.4.0` 同批落地元认知 M3b 有界自纠偏状态机（`optiflow.self_correct`）。
+
+### 主要变化
+
+- **有界状态机（`MAX_ROUNDS=3`）**：依物理归因执行 L1 局部纠偏（DALI 调光、非对称配光 C0 旋转 90°、满功率恢复）；连续 2 轮综合代价改善 `< 2%` 或满 3 轮未达标即强制止停并生成 L2 跃迁方案（`escalated_to_l2=True`），零死循环。
+- **不越权铁律**：全程内存迭代，恒返回 `applied=False, requires_confirmation=True`，绝不覆写磁盘已确认产物。
+
 ## v1.3.0 — 2026-12-14
 
 与 `optiflow-app v1.3.0` 同批落地元认知 M3a 确定性物理归因诊断器（`optiflow.physics_diagnoser`）。

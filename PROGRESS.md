@@ -1089,3 +1089,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 新增 `src/optiflow/physics_diagnoser.py`、`tests/test_v130_physics_diagnoser.py`，壳侧接入 `POST /api/meta/diagnose` 与 `tests/test_v130_diagnose_api.py`。
 - 6 类不良布灯夹具（欠照、过照超 LPD、S/Hm 过大、C0 朝向错向、高仰角眩光、实测漂移）6/6 精准命中。
 
+### v1.4.0 —— 有界自纠偏状态机（MAX_ROUNDS=3）✅
+- 新增 `src/optiflow/self_correct.py`、`tests/test_v140_self_correct.py`，壳侧接入 `POST /api/meta/self_correct` 与 `tests/test_v140_self_correct_api.py`。
+- 反向验证：构造不可收敛算例（2 盏 100 lm / 100 m² / 500 lx），实测 2 轮（`<= 3`）强制止停并输出 L2 跃迁方案，零死循环且已确认磁盘产物逐字节未改。
+
