@@ -3,6 +3,11 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.10.0 — 2026-12-14
+- **对标压缩量化基准与真机前收口（`tests/test_v1100_compound_benchmark.py`）**：
+  - 构造「过照超 LPD + 非对称 C0 错向 + 暗区 S/Hm 失衡」三故障复合场景与「倾角失调 + 过照超 LPD」复合场景，实测 `diagnose → self_correct` 均在 `<= 3` 轮、`< 500 ms` 内自动收敛（分别实测 `2` 轮 `28.9 ms` 与 `3` 轮 `~217 ms`），且不可达欠照对照组仍在 `<= 3` 轮止停并转 L2，绝不伪造收敛；
+  - 真机坐席 UGR 观察点落点与 `>= 20` 房 Oracle 盲测校准继续如实保留在 `BLOCKED.md`（B-13）待桌面复验，绝不提前标 `v2.0.0`。
+
 ## v1.9.0 — 2026-12-14
 - 配合 `optiflow-app v1.9.0` 完成纯前端零依赖 Canvas 2.5D/3D 空间轴测预览（`GET /api/meta/scene3d` 消费 `OptiFlow` `evaluate_ies_field` 热力网格与 `tilt_deg` 参数，平台内核无额外变更）。
 

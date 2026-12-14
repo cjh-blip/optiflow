@@ -1119,3 +1119,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 壳侧 `app_meta.py`（711 行 `<= 800`）+ `app_routes_ext.py` 新增 `GET /api/meta/scene3d`；`standalone/ui_src/` 新增纯原生 Canvas 等轴测投影器（分区吊顶挂高 Z、门窗、家具、灯具倾斜光锥与热力网格联动，零 Three.js / CDN）；
 - `build_ui.py --check ok`、静态断言零外部库/CDN、Edge headless 三档视口 × 亮/暗双主题零溢出零遮挡、`test_three_viewport_layout_baseline` 首屏 `±1 px` 全绿。
 
+### v1.10.0 —— 对标压缩量化基准与真机前收口 ✅
+- 新增 `OptiFlow/tests/test_v1100_compound_benchmark.py` 与 `optiflow-app/tests/test_v1100_compound_api_benchmark.py`，验证「过照超 LPD + C0 错向 + 暗区 S/Hm 失衡」与「倾角失调 + 过照超 LPD」复合场景在 `<= 3` 轮、`< 500 ms` 内自动收敛（`applied=False, requires_confirmation=True`，盘上 `ir.json`/`lamp_plan.json` 零修改），不可达欠照对照仍强制转 L2；
+- 桌面真机坐席 UGR 观察点落点与 `>= 20` 房 DIALux Oracle 盲测校准继续按 B-13 保留在 `BLOCKED.md` 待桌面复验，绝不提前升 `v2.0.0`。
+

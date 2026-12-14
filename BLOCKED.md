@@ -209,9 +209,9 @@ OptiFlow 的 `pyproject.toml` 依赖仍只有 `pydantic`，`requirements.txt` �
 ## B-12 既有未跟踪文件 `uv.lock`
 - `D:\dev\OptiFlow\uv.lock`（mtime `2026/11/30 14:08:21`）为开工前即存在的未跟踪文件，严禁触碰、删除或 `git add`。
 
-## B-13 沙箱跨桌面隔离与 20+ 房 DIALux 真机双环校准
-- Agent 会话处于跨桌面隔离环境，无法直接操控桌面上的 DIALux UIA，亦无法在离线环境下采集 `>= 20` 独立去重房型 + `20%` 盲测集真实 DIALux 报表。
-- 因此离线全量跑通后，真实桌面端 DIALux Tier 2 复算与 `>= 20` 房 Oracle 盲测校准须交由用户在真实桌面复验，本次按约定维持 `calibration_status = "uncalibrated_relative_ranking_only"` 且绝不标 `v2.0.0`。
+## B-13 沙箱跨桌面隔离、桌面真机 UGR 坐席落点与 20+ 房 DIALux 双环校准
+- Agent 会话处于跨桌面隔离环境，无法直接操控桌面上的 DIALux UIA，无法执行桌面真机坐席 UGR 观察点落点与垂直照度面回读闭环，亦无法在离线环境下采集 `>= 20` 独立去重房型 + `20%` 盲测集真实 DIALux 报表。
+- 因此离线全量跑通后，真实桌面端 DIALux Tier 2 复算（含坐席 UGR 观察点落点回读）与 `>= 20` 房 Oracle 盲测校准须交由用户在真实桌面复验，本次按约定维持 `calibration_status = "uncalibrated_relative_ranking_only"` 且绝不标 `v2.0.0`。
 
 ## B-14 `standalone/app_http.py` 白名单边界（`DELETE /api/meta/lessons`）→ ✅ 已闭环（2026-12-14 · v1.7.1）
 - `standalone/app_http.py` 已补齐 `Handler.do_DELETE`（含 `_authorized()` token 校验、`LAST_HIT` 心跳与异常 JSON 兜底）并转发至 `app_routes_ext.dispatch_delete(self, b)`。
