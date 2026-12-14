@@ -3,6 +3,16 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v0.15.0 — 2026-12-14
+
+与 `optiflow-app v0.15.0` 同批发布，新增 A1 进程内 IES 评估器 vs DIALux Oracle 批量校准与诚实门禁脚本。
+
+### 主要变化
+
+- **A1 Oracle 校准与 20 房/盲测硬门禁（`scripts/calibrate_oracle.py`）**：支持加载标注清单或自动扫描存档 runs 目录（`report.json` + `ir.json` + `lamp_plan.json`），按房间轮廓+灯数指纹去重统计独立房型数，仅在 `n_distinct_rooms >= 20` 且 `n_blind_distinct_rooms >= 4` 且盲测合格率 `>= 0.90` 时才允许标记 `calibrated = True`，否则固定保持 `uncalibrated_relative_ranking_only`。
+- **实存真机对账基线（`docs/oracle_calibration_report_20261214.json`）**：对 4 份历史真机报告对账（全采用实测 IES，预测 784.8 lx 直接照度 vs DIALux 互反射 908.0 lx，因仅 1 种独立房型 `1 < 20` 诚实保持未标定）。
+- **单测与跨仓同图**：新增 `tests/test_oracle_calibration.py`（4 条）；`cross_parser_parity.py` 4/4 逐字一致；全量 `pytest -q` 实测 `834 passed, 10 skipped`（2026-12-14）。
+
 ## v0.13.0 — 2026-12-14
 
 与 `optiflow-app v0.13.0` 同批发布，新增 `.evo` 家具检测分流、494 条外置家具库匹配与多组灯位 Top-K 快速选灯。

@@ -1,0 +1,100 @@
+{
+  "ok": true,
+  "calibrated": false,
+  "calibration_status": "uncalibrated_relative_ranking_only",
+  "gate": {
+    "min_rooms": 20,
+    "min_blind_rooms": 4,
+    "max_avg_rel_err_pct": 10.0,
+    "max_u0_abs_err": 0.05,
+    "blind_pass_rate_min": 0.9
+  },
+  "summary": {
+    "n_entries": 4,
+    "n_evaluated": 4,
+    "n_skipped": 0,
+    "n_distinct_rooms": 1,
+    "n_blind_evaluated": 0,
+    "n_blind_distinct_rooms": 0,
+    "median_rel_err_pct": 13.57,
+    "p90_rel_err_pct": 14.47,
+    "worst_rel_err_pct": 14.85,
+    "median_abs_err_u0": 0.099,
+    "blind_pass_rate": null
+  },
+  "blocking_reasons": [
+    "distinct_rooms_insufficient: 1 < 20",
+    "blind_distinct_rooms_insufficient: 0 < 4"
+  ],
+  "results": [
+    {
+      "room_id": "run-8dcdff70db",
+      "room_fingerprint": "4b771098ab7852c9",
+      "split": "train",
+      "workplane_m": 0.85,
+      "maintenance_factor": 0.8,
+      "luminaire_count": 28,
+      "used_fallback_lambertian": false,
+      "measured_avg_lx": 908.0,
+      "predicted_avg_lx": 784.8,
+      "rel_err_avg_pct": 13.57,
+      "measured_u0": 0.31,
+      "predicted_u0": 0.409,
+      "abs_err_u0": 0.099,
+      "within_tolerance": false,
+      "source_note": "archived run (room_workplane)"
+    },
+    {
+      "room_id": "run-975454f244",
+      "room_fingerprint": "4b771098ab7852c9",
+      "split": "train",
+      "workplane_m": 0.85,
+      "maintenance_factor": 0.8,
+      "luminaire_count": 28,
+      "used_fallback_lambertian": false,
+      "measured_avg_lx": 908.0,
+      "predicted_avg_lx": 784.8,
+      "rel_err_avg_pct": 13.57,
+      "measured_u0": 0.31,
+      "predicted_u0": 0.409,
+      "abs_err_u0": 0.099,
+      "within_tolerance": false,
+      "source_note": "archived run (room_workplane)"
+    },
+    {
+      "room_id": "run-b39216a60b",
+      "room_fingerprint": "4b771098ab7852c9",
+      "split": "train",
+      "workplane_m": 0.85,
+      "maintenance_factor": 0.8,
+      "luminaire_count": 28,
+      "used_fallback_lambertian": false,
+      "measured_avg_lx": 908.0,
+      "predicted_avg_lx": 784.8,
+      "rel_err_avg_pct": 13.57,
+      "measured_u0": 0.31,
+      "predicted_u0": 0.409,
+      "abs_err_u0": 0.099,
+      "within_tolerance": false,
+      "source_note": "archived run (room_workplane)"
+    },
+    {
+      "room_id": "run-cd64e714ee",
+      "room_fingerprint": "4b771098ab7852c9",
+      "split": "train",
+      "workplane_m": 0.75,
+      "maintenance_factor": 0.8,
+      "luminaire_count": 28,
+      "used_fallback_lambertian": false,
+      "measured_avg_lx": 908.0,
+      "predicted_avg_lx": 773.2,
+      "rel_err_avg_pct": 14.85,
+      "measured_u0": 0.31,
+      "predicted_u0": 0.413,
+      "abs_err_u0": 0.103,
+      "within_tolerance": false,
+      "source_note": "archived run (report_top_level)"
+    }
+  ],
+  "skipped": []
+}
