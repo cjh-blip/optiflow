@@ -1081,3 +1081,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 壳侧新增 `standalone/app_meta.py`、`tests/test_v110_meta_api_and_delivery.py`，接入 `app_routes_ext.py` 与 `delivery.py`；
 - 反向验证：向 LLM 解释输出桩注入错误照度 `888.8 lx`/`999.9 lx`，`verify_explanation_numbers` 拦截回退确定性模板；还原真实照度后全绿。
 
+### v1.2.0 —— 元策略调度与 Tier 0/1/2 算力分层 ✅
+- 新增 `src/optiflow/meta_strategy.py`、`tests/test_v120_meta_strategy.py`，壳侧接入 `POST /api/meta/strategy` 与 `tests/test_v120_strategy_api.py`。
+- 验证 4 套策略画像（`precision_functional`/`general_office`/`accent_commercial`/`energy_strict`）对同一 208 房间产出差异化 Pareto 推荐；Tier 0 `< 2 ms`、Tier 1 快速产出非支配前沿。
+

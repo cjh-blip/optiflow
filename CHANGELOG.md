@@ -3,6 +3,15 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.2.0 — 2026-12-14
+
+与 `optiflow-app v1.2.0` 同批落地元认知 M2 元策略调度器（`optiflow.meta_strategy`）：4 套场景策略画像 + Tier 0（流明法 `< 2 ms`）→ Tier 1（IES + DALI Pareto 非支配前沿）→ Tier 2（DIALux 终审就绪门）算力分层路由。
+
+### 主要变化
+
+- **四套场景策略画像**：`precision_functional`、`general_office`、`accent_commercial`、`energy_strict`，依据空间语义自动匹配并支持人工覆盖，对同一房间产出差异化 Pareto 推荐。
+- **算力分层基准与防误导**：全部进程内算力结果带 `predicted_` 前缀、保持 `requires_confirmation=True` 与 `uncalibrated_relative_ranking_only`。
+
 ## v1.1.0 — 2026-12-14
 
 与 `optiflow-app v1.1.0` 同批落地元认知 M1（输入假设三态审计）与 M4（4 维 What-If 敏感性扫描、淘汰账本与 LLM 数值防篡改校核闸），100% 离线确定性可跑（纯标准库 + NumPy）。
