@@ -33,6 +33,11 @@ from .algo.photometry_eval import (
     build_response_matrix,
     sample_polygon_grid,
 )
+from .algo.tilt_role_opt import (
+    assign_roles_and_mix_brands,
+    evaluate_vertical_wall_illuminance,
+    optimize_tilt_and_dimming,
+)
 from .algo.uniformity import PhotoFixture
 from .eval_plan import _extract_spaces_and_main
 from .geometry import polygon_area
@@ -301,6 +306,11 @@ def run_compute_tier_router(
     spacing: float = 0.65,
     margin: float = 0.50,
     occlusion: bool = True,
+    enable_tilt_opt: bool = False,
+    desks: Optional[Sequence[Dict[str, Any]]] = None,
+    library_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    lamp_positions: Optional[Sequence[Dict[str, Any]]] = None,
+    wall_target_ratio: float = 0.35,
 ) -> Dict[str, Any]:
     """执行 Tier 0 -> Tier 1 Pareto 路由与策略评分，产出 ``strategy_profile.json``。"""
     profile = select_strategy_profile(ir, user_hint=user_hint, override_strategy_id=strategy_id)
@@ -310,9 +320,30 @@ def run_compute_tier_router(
     bbox_wh = (max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys)))
     area = float(area_m2) if area_m2 and area_m2 > 0 else float(polygon_area(ring))
 
-    powers = np.asarray([_fixture_power_w(f) for f in fixtures], dtype=np.float64) if fixtures else np.zeros((0,), dtype=np.float64)
+    role_mix_summary: Optional[Dict[str, Any]] = None
+    active_fixtures: Sequence[PhotoFixture] = fixtures
+    if library_entries and lamp_positions:
+        mixed = assign_roles_and_mix_brands(
+            ring,
+            lamp_positions,
+            library_entries,
+            ceiling_h_m=mount_height_m,
+            workplane_m=workplane_m,
+            desks=desks,
+        )
+        if mixed.get("ok") and mixed.get("fixtures"):
+            active_fixtures = mixed["fixtures"]
+            role_mix_summary = {
+                "role_counts": mixed["role_counts"],
+                "brands_used": mixed["brands_used"],
+                "skus_used": mixed["skus_used"],
+                "is_multi_brand_mix": mixed["is_multi_brand_mix"],
+                "role_assignments": mixed["role_assignments"],
+            }
+
+    powers = np.asarray([_fixture_power_w(f) for f in active_fixtures], dtype=np.float64) if active_fixtures else np.zeros((0,), dtype=np.float64)
     avg_power = float(np.mean(powers)) if powers.size else 30.0
-    avg_flux = float(np.mean([getattr(f.distribution, "lumens", 3000.0) for f in fixtures])) if fixtures else 3000.0
+    avg_flux = float(np.mean([getattr(f.distribution, "lumens", 3000.0) for f in active_fixtures])) if active_fixtures else 3000.0
 
     # Tier 0 (< 2 ms)
     tier0 = run_tier0_lumen_screen(
@@ -324,14 +355,14 @@ def run_compute_tier_router(
         flux_lm=avg_flux,
         power_w=avg_power,
         lpd_limit=lpd_limit,
-        existing_count=len(fixtures) or None,
+        existing_count=len(active_fixtures) or None,
     )
 
     # Tier 1 (IES + DALI Pareto 前沿)
     t1 = time.perf_counter()
     _, _, _, room_pts = sample_polygon_grid(ring, spacing=spacing, margin=margin)
-    A_base = build_response_matrix(room_pts, fixtures, maintenance_factor=0.80, walls=ring, occlusion=occlusion)
-    n_fix = len(fixtures)
+    A_base = build_response_matrix(room_pts, active_fixtures, maintenance_factor=0.80, walls=ring, occlusion=occlusion)
+    n_fix = len(active_fixtures)
     candidates: List[Dict[str, Any]] = []
 
     if n_fix > 0 and float(np.sum(A_base)) > 0:
@@ -378,10 +409,61 @@ def run_compute_tier_router(
         # 5) 重点对比氛围方案（中心重点灯 100% + 外围过渡灯 10%，凸显明暗层次）
         if n_fix >= 2:
             cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
-            dists = [math.hypot(f.x - cx, f.y - cy) for f in fixtures]
+            dists = [math.hypot(f.x - cx, f.y - cy) for f in active_fixtures]
             cutoff_d = sorted(dists)[max(0, int(len(dists) * 0.35) - 1)]
             w_acc = np.asarray([1.0 if d <= cutoff_d else 0.10 for d in dists], dtype=np.float64)
             candidates.append(_make_cand("accent_contrast", "重点对比氛围", w_acc, "中心作业/展陈区高亮、外围过渡区调暗，营造空间对比层次。"))
+
+        # 6) v1.8.0 跨角色倾角 + DALI 联合优化方案
+        has_special_role = any(
+            getattr(f, "role", "general") in ("task_fill", "wall_wash") or abs(float(getattr(f, "tilt_deg", 0.0) or 0.0)) >= 1e-9
+            for f in active_fixtures
+        )
+        if enable_tilt_opt or has_special_role:
+            jt = optimize_tilt_and_dimming(
+                ring,
+                active_fixtures,
+                area_m2=area,
+                workplane_m=workplane_m,
+                spacing=spacing,
+                margin=margin,
+                desks=desks,
+                target_lx=target_lx,
+                target_u0=target_u0,
+                lpd_limit=lpd_limit,
+                wall_target_ratio=wall_target_ratio,
+                objective=str(profile.get("dimming_objective") or "balanced"),
+                occlusion=occlusion,
+            )
+            if jt.get("ok"):
+                aft = jt["after"]
+                vaft = jt["vertical_after"]
+                pwr = float(aft["dimmed_power_w"])
+                contrast = (aft["predicted_max_lx"] / max(aft["predicted_min_lx"], 1.0)) if aft["predicted_max_lx"] > 0 else 1.0
+                jt_rec = {
+                    "id": "joint_tilt_dali",
+                    "label": "跨角色倾角+DALI 联合",
+                    "description": "按角色联合求解竖直倾角 tilt_deg、C0 指向与逐灯 DALI 调光，兼顾水平均匀度、节能与洗墙垂直照度。",
+                    "predicted_avg_lx": aft["predicted_avg_lx"],
+                    "predicted_min_lx": aft["predicted_min_lx"],
+                    "predicted_max_lx": aft["predicted_max_lx"],
+                    "predicted_u0": aft["predicted_u0"],
+                    "predicted_u1": round(aft["predicted_min_lx"] / max(aft["predicted_max_lx"], 1e-6), 3) if aft["predicted_max_lx"] > 0 else 0.0,
+                    "predicted_power_w": round(pwr, 2),
+                    "predicted_lpd_w_m2": float(aft["dimmed_lpd_w_m2"]),
+                    "predicted_power_saving_pct": float(jt["delta"]["power_saving_pct"]),
+                    "predicted_contrast_ratio": round(contrast, 2),
+                    "predicted_ugr_proxy": round(16.0 + 3.0 * float(np.mean(jt["weights"])) + max(0.0, contrast - 2.0) * 0.6, 1),
+                    "predicted_wall_avg_lx": float(vaft["predicted_wall_avg_lx"]),
+                    "predicted_vertical_ratio": float(vaft["predicted_vertical_to_horizontal_ratio"]),
+                    "weights": jt["weights"],
+                    "tilt_degs": jt["tilt_degs"],
+                    "c0_degs": jt["c0_degs"],
+                    "roles": jt["roles"],
+                    **({"brands_used": role_mix_summary["brands_used"]} if role_mix_summary else {}),
+                }
+                jt_rec["strategy_score"] = _score_candidate(jt_rec, profile, target_lx=target_lx, target_u0=target_u0, lpd_limit=lpd_limit)
+                candidates.append(jt_rec)
 
     pareto_ids = _is_pareto_non_dominated(candidates)
     for c in candidates:
@@ -399,6 +481,7 @@ def run_compute_tier_router(
         "pareto_front_ids": pareto_ids,
         "recommended_candidate_id": recommended["id"] if recommended else None,
         "recommended_candidate": recommended,
+        "role_mix_summary": role_mix_summary,
         "tier2_ready": bool(recommended is not None),
         "requires_confirmation": True,
         "applied": False,

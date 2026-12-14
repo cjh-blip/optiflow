@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
@@ -23,6 +24,7 @@ from .algo.photometry_eval import (
     build_response_matrix,
     sample_polygon_grid,
 )
+from .algo.tilt_role_opt import optimize_tilt_and_dimming
 from .algo.uniformity import PhotoFixture
 from .geometry import polygon_area
 from .meta_strategy import STRATEGY_PROFILES
@@ -75,11 +77,13 @@ def _clone_fixtures(
     *,
     dimming_weights: Optional[Sequence[float]] = None,
     c0_degs: Optional[Sequence[float]] = None,
+    tilt_degs: Optional[Sequence[float]] = None,
 ) -> List[PhotoFixture]:
     out: List[PhotoFixture] = []
     for i, f in enumerate(fixtures):
         dim = float(dimming_weights[i]) if dimming_weights is not None else float(f.dimming)
         c0 = float(c0_degs[i]) if c0_degs is not None else float(f.c0_deg)
+        tilt = float(tilt_degs[i]) if tilt_degs is not None else float(getattr(f, "tilt_deg", 0.0) or 0.0)
         out.append(
             PhotoFixture(
                 x=f.x,
@@ -91,6 +95,8 @@ def _clone_fixtures(
                 power_w=f.power_w,
                 group_id=f.group_id,
                 label=f.label,
+                tilt_deg=max(-90.0, min(90.0, tilt)),
+                role=str(getattr(f, "role", "general") or "general"),
             )
         )
     return out
@@ -184,6 +190,7 @@ def run_bounded_self_correction(
     occlusion: bool = True,
 ) -> Dict[str, Any]:
     """执行有界（MAX_ROUNDS=3）自纠偏闭环，不可收敛或瓶颈时跃迁 L2 交 Gate 2。"""
+    t0 = time.perf_counter()
     ring = _norm_ring(room_polygon)
     area = float(area_m2) if area_m2 and area_m2 > 0 else float(polygon_area(ring))
     prof = STRATEGY_PROFILES.get(strategy_id) or STRATEGY_PROFILES["general_office"]
@@ -218,8 +225,10 @@ def run_bounded_self_correction(
             "final_diagnosis": initial_diag,
             "candidate_dimming_weights": [round(float(f.dimming), 3) for f in current],
             "candidate_c0_degs": [round(float(f.c0_deg), 1) for f in current],
+            "candidate_tilt_degs": [round(float(f.tilt_deg), 2) for f in current],
             "l2_proposals": [],
             "trace": [],
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             "calibration_status": CALIBRATION_STATUS,
             "disclaimer": PREDICTED_DISCLAIMER,
         }
@@ -233,6 +242,7 @@ def run_bounded_self_correction(
     stall_streak = 0
     rotated_once = False
     dimmed_once = False
+    tilted_once = False
     status = "running"
     stall_reason: Optional[str] = None
 
@@ -247,7 +257,12 @@ def run_bounded_self_correction(
             cand = _clone_fixtures(current, c0_degs=[float(f.c0_deg) + 90.0 for f in current])
         elif current and (FAULT_OVER_ILLUMINATED_LPD in faults or (FAULT_LOW_UNIFORMITY_SH in faults and not dimmed_once)):
             dimmed_once = True
-            obj = "uniformity" if FAULT_LOW_UNIFORMITY_SH in faults else str(prof.get("dimming_objective") or "balanced")
+            if FAULT_OVER_ILLUMINATED_LPD in faults and FAULT_LOW_UNIFORMITY_SH in faults:
+                obj = "balanced"
+            elif FAULT_LOW_UNIFORMITY_SH in faults:
+                obj = "uniformity"
+            else:
+                obj = str(prof.get("dimming_objective") or "balanced")
             action_taken = f"l1_dali_dimming_{obj}"
             A_cur = build_response_matrix(room_pts, current, maintenance_factor=maintenance_factor, walls=ring, occlusion=occlusion)
             if float(np.sum(A_cur)) > 0:
@@ -261,6 +276,32 @@ def run_bounded_self_correction(
                     max_iter=120,
                 )
                 cand = _clone_fixtures(current, dimming_weights=dim_res["weights"])
+        elif (
+            current
+            and FAULT_UNDER_ILLUMINATED not in faults
+            and not tilted_once
+            and (
+                FAULT_LOW_UNIFORMITY_SH in faults
+                or any(getattr(f, "role", "general") in ("task_fill", "wall_wash") for f in current)
+            )
+        ):
+            tilted_once = True
+            action_taken = "l1_joint_tilt_dali"
+            jt = optimize_tilt_and_dimming(
+                ring,
+                current,
+                area_m2=area,
+                spacing=spacing,
+                margin=margin,
+                maintenance_factor=maintenance_factor,
+                target_lx=target_lx,
+                target_u0=target_u0,
+                lpd_limit=lpd_limit,
+                objective=str(prof.get("dimming_objective") or "balanced"),
+                occlusion=occlusion,
+            )
+            if jt.get("ok") and jt.get("fixtures_optimized"):
+                cand = list(jt["fixtures_optimized"])
         elif FAULT_UNDER_ILLUMINATED in faults and any(float(f.dimming) < 0.999 for f in current):
             action_taken = "l1_restore_full_dimming"
             cand = _clone_fixtures(current, dimming_weights=[1.0 for _ in current])
@@ -352,8 +393,10 @@ def run_bounded_self_correction(
         "final_diagnosis": diag,
         "candidate_dimming_weights": [round(float(f.dimming), 3) for f in current],
         "candidate_c0_degs": [round(float(f.c0_deg), 1) for f in current],
+        "candidate_tilt_degs": [round(float(f.tilt_deg), 2) for f in current],
         "l2_proposals": l2_proposals,
         "trace": trace,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         "calibration_status": CALIBRATION_STATUS,
         "disclaimer": PREDICTED_DISCLAIMER,
     }

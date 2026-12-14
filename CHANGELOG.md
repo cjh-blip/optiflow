@@ -3,6 +3,11 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.8.0 — 2026-12-14
+- **跨角色多品牌混配 + 倾角 Tilt / DALI 联合优化（`algo/uniformity.py`、`algo/photometry_eval.py`、`algo/tilt_role_opt.py`、`meta_strategy.py`、`self_correct.py`）**：
+  - `PhotoFixture` 与三维光度引擎向后兼容支持 `tilt_deg`（默认 `0.0`）与 `role`（`general`/`main`/`task_fill`/`wall_wash`），纯 stdlib + NumPy 向量化实现倾角光强与垂直墙面照度预估；
+  - 新增 `assign_roles_and_mix_brands()` 与 `optimize_tilt_and_dimming()`，支持同一空间按「主照明 / 桌周补光 / 洗墙垂直照度」角色混配多品牌原厂 IES 并联合求解 `(tilt_deg, dimming)`，全字段带 `predicted_` 前缀。
+
 ## v1.7.1 — 2026-12-14
 - **清零 B-14（`BLOCKED.md`）**：配合 `optiflow-app v1.7.1` 在 `standalone/app_http.py` 补齐 `Handler.do_DELETE` 鉴权与 `dispatch_delete` 转发并经真实 HTTP `DELETE /api/meta/lessons?id=...` 端到端单测验证，标记 B-14 已闭环。
 

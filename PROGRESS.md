@@ -1110,3 +1110,8 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - `tests/test_v150_lessons_api_and_privacy.py` 新增 `test_meta_lessons_http_delete_verb_and_auth` 验证真实 HTTP `DELETE` 与 `401/404` 拦截，`BLOCKED.md` 标记 B-14 已闭环；
 - 双仓实测：`optiflow-app` `build_ui.py --check ok`、`284 passed, 42 skipped`；`OptiFlow` `849 passed, 10 skipped`。
 
+### v1.8.0 —— 跨角色多品牌混配 + 倾角 Tilt / DALI 联合优化 ✅
+- 平台新增 `algo/tilt_role_opt.py`（`evaluate_vertical_wall_illuminance`、`assign_roles_and_mix_brands`、`optimize_tilt_and_dimming`），扩展 `uniformity.py` / `photometry_eval.py` 支持 `tilt_deg` 与 `role`（默认向后兼容 `0.0` / `general`），接入 `meta_strategy.py` 与 `self_correct.py`；
+- 壳侧同步 `optiflow_repo` 并接线 `core_photometry.py`、`app_tune.py`、`app_meta.py`（`POST /api/lamps/tune`、`POST /api/meta/strategy`）；
+- 新增单测 `test_v180_tilt_and_role_mix.py` 与 `test_v180_tilt_strategy_api.py`，反向验证 `tilt_deg=0` vs `25` 照度分布显著偏移（>100 lx、重心偏移 >0.35 m），且跨角色 3 品牌混配 + 联合优化在 U₀、节能（28.9%）与垂直照度比上全面超越单型号满功率。
+

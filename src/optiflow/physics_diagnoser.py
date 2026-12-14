@@ -240,6 +240,8 @@ def diagnose_lighting_physics(
                 power_w=f.power_w,
                 group_id=f.group_id,
                 label=f.label,
+                tilt_deg=float(getattr(f, "tilt_deg", 0.0) or 0.0),
+                role=str(getattr(f, "role", "general") or "general"),
             )
             for f in fixtures
         ]

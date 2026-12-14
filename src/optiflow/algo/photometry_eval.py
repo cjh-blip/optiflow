@@ -27,6 +27,7 @@ from .uniformity import (
     PhotoFixture,
     Point2,
     is_convex,
+    local_angles_with_tilt_vec,
 )
 
 CALIBRATION_STATUS = "uncalibrated_relative_ranking_only"
@@ -206,7 +207,21 @@ def build_response_matrix(
         dy = py - float(fix.y)
         r2 = dx * dx + dy * dy
         dist = fix.distribution
-        if isinstance(dist, IesDistribution):
+        tilt = float(getattr(fix, "tilt_deg", 0.0) or 0.0)
+        if abs(tilt) >= 1e-9:
+            theta, phi, d = local_angles_with_tilt_vec(dx, dy, h, fix.c0_deg, tilt)
+            if isinstance(dist, IesDistribution):
+                cand = dist.intensity_vectorized(theta, phi)
+                col = cand * (h / d) / (d * d)
+            elif isinstance(dist, Lambertian):
+                cand = np.where((theta >= 0.0) & (theta <= 90.0), (dist.flux / math.pi) * np.cos(np.radians(theta)), 0.0)
+                col = cand * (h / d) / (d * d)
+            else:
+                col = np.asarray(
+                    [dist.direct_illuminance_at(float(dx[m]), float(dy[m]), h, fix.c0_deg, tilt) for m in range(m_pts)],
+                    dtype=np.float64,
+                )
+        elif isinstance(dist, IesDistribution):
             dh = np.sqrt(r2)
             d = np.hypot(dh, h)
             theta = np.degrees(np.arctan2(dh, h))
@@ -323,6 +338,8 @@ def evaluate_ies_field(
                     power_w=f.power_w,
                     group_id=f.group_id,
                     label=f.label,
+                    tilt_deg=float(getattr(f, "tilt_deg", 0.0) or 0.0),
+                    role=str(getattr(f, "role", "general") or "general"),
                 )
                 for f in fixtures
             ]
@@ -479,6 +496,8 @@ def _build_fixtures_for_positions(
                 dimming=1.0,
                 power_w=watt_f,
                 label=label,
+                tilt_deg=float(lp.get("tilt_deg") or 0.0),
+                role=str(lp.get("role") or "general"),
             )
         )
     return fixtures

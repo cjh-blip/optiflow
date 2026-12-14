@@ -42,6 +42,69 @@ DEFAULT_SPACING = 0.25
 DEFAULT_MARGIN = 0.5
 
 
+def local_angles_with_tilt_scalar(
+    dx: float,
+    dy: float,
+    h: float,
+    c0_deg: float = 0.0,
+    tilt_deg: float = 0.0,
+) -> Tuple[float, float, float]:
+    """将房间坐标偏移 (dx, dy, -h) 变换到灯具 C0/倾角局部球坐标 (gamma_deg, phi_deg, d)。"""
+    d = math.sqrt(dx * dx + dy * dy + h * h)
+    if d <= 0.0:
+        return 0.0, 0.0, 0.0
+    if abs(tilt_deg) < 1e-9:
+        r = math.hypot(dx, dy)
+        gamma = math.degrees(math.atan2(r, h))
+        phi = (math.degrees(math.atan2(dy, dx)) - float(c0_deg)) % 360.0
+        return gamma, phi, d
+    psi = math.radians(float(c0_deg))
+    cos_p, sin_p = math.cos(psi), math.sin(psi)
+    u0 = dx * cos_p + dy * sin_p
+    u90 = -dx * sin_p + dy * cos_p
+    beta = math.radians(float(tilt_deg))
+    cos_b, sin_b = math.cos(beta), math.sin(beta)
+    v_down = u0 * sin_b + h * cos_b
+    v_c0 = u0 * cos_b - h * sin_b
+    v_c90 = u90
+    gamma = math.degrees(math.atan2(math.hypot(v_c0, v_c90), v_down))
+    phi = math.degrees(math.atan2(v_c90, v_c0)) % 360.0
+    return gamma, phi, d
+
+
+def local_angles_with_tilt_vec(
+    dx,
+    dy,
+    h: float,
+    c0_deg: float = 0.0,
+    tilt_deg: float = 0.0,
+):
+    """纯 NumPy 向量化倾角光度角变换，返回 (theta_deg, phi_deg, d)。"""
+    import numpy as np
+
+    dx_a = np.asarray(dx, dtype=np.float64)
+    dy_a = np.asarray(dy, dtype=np.float64)
+    h_a = np.asarray(h, dtype=np.float64)
+    d = np.sqrt(dx_a * dx_a + dy_a * dy_a + h_a * h_a)
+    if abs(tilt_deg) < 1e-9:
+        dh = np.hypot(dx_a, dy_a)
+        theta = np.degrees(np.arctan2(dh, h_a))
+        phi = np.mod(np.degrees(np.arctan2(dy_a, dx_a)) - float(c0_deg), 360.0)
+        return theta, phi, d
+    psi = math.radians(float(c0_deg))
+    cos_p, sin_p = math.cos(psi), math.sin(psi)
+    u0 = dx_a * cos_p + dy_a * sin_p
+    u90 = -dx_a * sin_p + dy_a * cos_p
+    beta = math.radians(float(tilt_deg))
+    cos_b, sin_b = math.cos(beta), math.sin(beta)
+    v_down = u0 * sin_b + h_a * cos_b
+    v_c0 = u0 * cos_b - h_a * sin_b
+    v_c90 = u90
+    theta = np.degrees(np.arctan2(np.hypot(v_c0, v_c90), v_down))
+    phi = np.mod(np.degrees(np.arctan2(v_c90, v_c0)), 360.0)
+    return theta, phi, d
+
+
 class Distribution:
     """配光。子类至少实现 intensity()，可覆盖 direct_illuminance() 求性能。"""
 
@@ -63,9 +126,17 @@ class Distribution:
         dy: float,
         h: float,
         c0_deg: float = 0.0,
+        tilt_deg: float = 0.0,
     ) -> float:
-        """相对灯位水平偏移 (dx, dy)、净高 h、C0 朝向 c0_deg 处的直接照度（lx）。"""
-        return self.direct_illuminance(math.hypot(dx, dy), h)
+        """相对灯位水平偏移 (dx, dy)、净高 h、C0 朝向 c0_deg 与倾角 tilt_deg 处的直接照度（lx）。"""
+        if abs(tilt_deg) < 1e-9:
+            return self.direct_illuminance(math.hypot(dx, dy), h)
+        if h <= 0.0:
+            return 0.0
+        gamma, phi, d = local_angles_with_tilt_scalar(dx, dy, h, c0_deg, tilt_deg)
+        if d <= 0.0:
+            return 0.0
+        return self.intensity(gamma, phi) * (h / d) / (d * d)
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<{type(self).__name__}>"
@@ -196,15 +267,13 @@ class IesDistribution(Distribution):
         dy: float,
         h: float,
         c0_deg: float = 0.0,
+        tilt_deg: float = 0.0,
     ) -> float:
         if h <= 0.0:
             return 0.0
-        r = math.hypot(dx, dy)
-        d = math.hypot(r, h)
+        gamma, phi, d = local_angles_with_tilt_scalar(dx, dy, h, c0_deg, tilt_deg)
         if d <= 0.0:
             return 0.0
-        gamma = math.degrees(math.atan2(r, h))
-        phi = (math.degrees(math.atan2(dy, dx)) - float(c0_deg)) % 360.0
         return self.intensity(gamma, phi) * (h / d) / (d * d)
 
 
@@ -236,7 +305,7 @@ class Lambertian(Distribution):
 
 @dataclass(frozen=True)
 class PhotoFixture:
-    """计算用的灯具：位置 + 距【工作面】的净高 + 配光 + 可选朝向/调光/功率。"""
+    """计算用的灯具：位置 + 距【工作面】的净高 + 配光 + 可选朝向/倾角/调光/功率/角色。"""
 
     x: float
     y: float
@@ -247,6 +316,8 @@ class PhotoFixture:
     power_w: Optional[float] = None
     group_id: Optional[str] = None
     label: str = ""
+    tilt_deg: float = 0.0
+    role: str = "general"
 
     def __post_init__(self) -> None:
         if self.height <= 0:
@@ -255,6 +326,8 @@ class PhotoFixture:
             raise ValueError(f"调光系数 dimming 必须在 [0, 1] 之间：{self.dimming}")
         if self.power_w is not None and float(self.power_w) < 0.0:
             raise ValueError(f"单灯功率不能为负：{self.power_w}")
+        if not (-90.0 <= float(self.tilt_deg) <= 90.0):
+            raise ValueError(f"竖直倾角 tilt_deg 必须在 [-90, 90] 度之间：{self.tilt_deg}")
 
 
 # 射线法提到 optiflow/geometry.py（适配器也要用，不能再各自实现一份）
@@ -318,16 +391,23 @@ def _segment_blocked(ax: float, ay: float, bx: float, by: float,
 
 def point_illuminance(px: float, py: float, fixtures: Sequence[PhotoFixture],
                       walls: Optional[Sequence[Point2]] = None) -> float:
-    """工作面上一点的总照度（lx）= 各灯贡献之和（含调光与 C0 朝向）。walls 非空时剔除被墙挡住的灯。"""
+    """工作面上一点的总照度（lx）= 各灯贡献之和（含调光、C0 朝向与竖直倾角）。walls 非空时剔除被墙挡住的灯。"""
     total = 0.0
     for f in fixtures:
         if f.dimming <= 0.0:
             continue
         if walls is not None and _segment_blocked(f.x, f.y, px, py, walls):
             continue
-        total += float(f.dimming) * f.distribution.direct_illuminance_at(
-            px - f.x, py - f.y, f.height, f.c0_deg,
-        )
+        tilt = float(getattr(f, "tilt_deg", 0.0) or 0.0)
+        if abs(tilt) >= 1e-9:
+            val = f.distribution.direct_illuminance_at(
+                px - f.x, py - f.y, f.height, f.c0_deg, tilt,
+            )
+        else:
+            val = f.distribution.direct_illuminance_at(
+                px - f.x, py - f.y, f.height, f.c0_deg,
+            )
+        total += float(f.dimming) * val
     return total
 
 
