@@ -31,6 +31,8 @@ def _make_synthetic_evo(
     *,
     elem_count: int = 28,
     proto_kinds: tuple[str, ...] = ("RealProduct", "RealProduct"),
+    furniture_count: int = 0,
+    furniture_proto_count: int = 0,
     stf_bytes: bytes = b"[VERSION]\nSTF=1.0\n",
     with_rsl: bool = True,
 ) -> Path:
@@ -64,6 +66,14 @@ def _make_synthetic_evo(
         eid = oid
         oid += 1
         lines.append(f"#{eid} = LuminaireElement ({e_idx}, 'e-{e_idx}', (0,0,0), #1, #2, #3);")
+    for fp_idx in range(1, furniture_proto_count + 1):
+        fpid = oid
+        oid += 1
+        lines.append(f"#{fpid} = FurniturePrototype ({fp_idx}, 'fp-{fp_idx}', (), #999, #998);")
+    for f_idx in range(1, furniture_count + 1):
+        fid = oid
+        oid += 1
+        lines.append(f"#{fid} = FurnitureElement ({f_idx}, 'f-{f_idx}', (), #1, #2, #3);")
     lines.append(f"#{oid} = Space (1, 'Room', (#1));")
     lines.append("ENDSEC;")
     lines.append("END-ISO-10303-21;")
@@ -164,3 +174,37 @@ def test_real_five_evos_fast_parse_and_report_parity() -> None:
         ph = inspect_evo_container(_PLACEHOLDER_EVO)
         assert ph["placeholder_count"] == 2
         assert ph["replacement_mode"] == "placeholder_only"
+
+    room_4m = Path(r"D:\光枢\02_真机与DIALux\DIALux重建资产_20260910\room_4m.evo")
+    if room_4m.is_file():
+        r4 = inspect_evo_container(room_4m)
+        assert r4["furniture_count"] == 1
+        assert r4["has_furniture"] is True
+        assert r4["has_room"] is True
+
+    cd_evo = _REAL_RUN_DIR / "room.evo"
+    if cd_evo.is_file():
+        cd = inspect_evo_container(cd_evo)
+        assert cd["furniture_count"] == 0
+        assert cd["has_furniture"] is False
+        assert cd["has_room"] is True
+
+
+def test_furniture_element_detection(tmp_path: Path) -> None:
+    empty_evo = _make_synthetic_evo(tmp_path / "empty_furn.evo", furniture_count=0, furniture_proto_count=0)
+    info0 = inspect_evo_container(empty_evo)
+    assert info0["furniture_count"] == 0
+    assert info0["furniture_prototype_count"] == 0
+    assert info0["has_furniture"] is False
+    assert info0["has_room"] is True
+
+    with_furn_evo = _make_synthetic_evo(
+        tmp_path / "with_furn.evo",
+        furniture_count=13,
+        furniture_proto_count=3,
+    )
+    info13 = inspect_evo_container(with_furn_evo)
+    assert info13["furniture_count"] == 13
+    assert info13["furniture_prototype_count"] == 3
+    assert info13["has_furniture"] is True
+    assert info13["has_room"] is True

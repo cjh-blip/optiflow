@@ -5,7 +5,8 @@
 
 核心读取项：
 1. `Project/ProjectData/ProjectData.dat`（ISO-10303-21 STEP）：
-   - `LuminaireElement` / `LuminairePrototype` / `Space` / `CalculationGridSurface` / `CalculationPoint`
+   - `LuminaireElement` / `LuminairePrototype` / `FurnitureElement` / `FurniturePrototype` /
+     `Space` / `CalculationGridSurface` / `CalculationPoint`
    - 原型属性追踪：`AdministrationData`（`.RealProduct.` vs `.Placeholder.`）与
      `ProductData` → `LanguageDependentTextContainer`（`ArticleNo` / `ArticleName` / `FileName`）
 2. `Project/STF/*`：原件名称、字节数与 `sha256`（验证与上游 `room.stf` 同源）
@@ -152,6 +153,8 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
         objs = _parse_entities(txt)
 
         luminaire_count = 0
+        furniture_count = 0
+        furniture_prototype_count = 0
         space_count = 0
         prototypes: List[Dict[str, Any]] = []
         calc_surfaces: List[str] = []
@@ -166,6 +169,10 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
                 luminaire_count += 1
             elif etype == "LuminairePrototype":
                 prototypes.append(_extract_prototype(oid, body, objs))
+            elif etype == "FurnitureElement":
+                furniture_count += 1
+            elif etype == "FurniturePrototype":
+                furniture_prototype_count += 1
             elif etype == "Space":
                 space_count += 1
             elif etype == "CalculationGridSurface":
@@ -218,6 +225,10 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
         "placeholder_count": placeholder_count,
         "replacement_mode": replacement_mode,
         "prototypes": prototypes,
+        "furniture_count": furniture_count,
+        "furniture_prototype_count": furniture_prototype_count,
+        "has_furniture": furniture_count > 0,
+        "has_room": space_count > 0,
         "space_count": space_count,
         "calc_surfaces": calc_surfaces,
         "calc_points": calc_points,

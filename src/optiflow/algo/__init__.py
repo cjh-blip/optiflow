@@ -28,6 +28,7 @@ from .photometry_eval import (
     PREDICTED_DISCLAIMER,
     build_response_matrix,
     evaluate_ies_field,
+    recommend_lamp_plans,
     screen_lamp_library,
 )
 from .uniformity import (
@@ -67,6 +68,7 @@ __all__ = [
     "point_in_polygon",
     "polygon_area",
     "point_illuminance",
+    "recommend_lamp_plans",
     "room_index",
     "sampling_grid",
     "screen_lamp_library",

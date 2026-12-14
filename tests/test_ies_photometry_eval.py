@@ -16,6 +16,7 @@ from optiflow.algo import (
     evaluate,
     evaluate_ies_field,
     point_illuminance,
+    recommend_lamp_plans,
     screen_lamp_library,
 )
 from optiflow.lamp_library import Photometry
@@ -151,3 +152,61 @@ def test_screen_lamp_library_returns_ranked_candidates_with_sha256() -> None:
     first = res["candidates"][0]
     assert first["ies_sha256"] and len(first["ies_sha256"]) == 64
     assert "predicted_avg_lx" in first and "predicted_u0" in first and "predicted_lpd_w_m2" in first
+
+
+def test_recommend_lamp_plans_single_and_multi_group_superposition() -> None:
+    room_8x6 = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)]
+    pts_12 = [{"x": 1.5 + ix * 2.5, "y": 1.5 + iy * 1.5, "z": 3.0} for iy in range(3) for ix in range(4)]
+    res1 = recommend_lamp_plans(
+        room_8x6,
+        [{"id": "R1|CIRCLE|point", "space": "小会议室", "symbol": "CIRCLE", "kind": "point", "positions": pts_12}],
+        ceiling_h_m=3.0,
+        target_lx=300.0,
+        u0_min=0.60,
+        spacing=0.60,
+        top_k=3,
+    )
+    assert res1["ok"] is True
+    assert res1["group_count"] == 1
+    assert len(res1["plans"]) == 3
+    p1 = res1["plans"][0]
+    assert p1["total_count"] == 12
+    assert len(p1["skus"]) == 1
+    assert "R1|CIRCLE|point" in p1["assignments"]
+    assert p1["predicted_avg_lx"] > 0 and p1["predicted_lpd_w_m2"] > 0
+
+    # 多组 208 风格：16 盏点式 + 12 盏线性，校验类型分流 + 线性叠加与全量 evaluate_ies_field 一致
+    pts_point = [{"x": x, "y": y, "z": 3.98} for y in YS_4 for x in XS_POINT]
+    pts_linear = [{"x": x, "y": y, "z": 3.98} for y in YS_4 for x in XS_LIN]
+    res2 = recommend_lamp_plans(
+        ROOM_RECT,
+        [
+            {"id": "208|CIRCLE|point", "space": "208", "symbol": "CIRCLE", "kind": "point", "positions": pts_point},
+            {"id": "208|RECT|linear", "space": "208", "symbol": "RECT", "kind": "linear", "positions": pts_linear},
+        ],
+        ceiling_h_m=3.98,
+        target_lx=500.0,
+        u0_min=0.50,
+        spacing=0.75,
+        top_k=3,
+    )
+    assert res2["ok"] is True
+    assert res2["group_count"] == 2
+    assert len(res2["plans"]) == 3
+    top = res2["plans"][0]
+    assert top["total_count"] == 28
+    assert len(top["groups"]) == 2
+    g_pt, g_lin = top["groups"]
+    assert g_pt["count"] == 16 and g_lin["count"] == 12
+    assert g_pt["ies_path"] and g_lin["ies_path"]
+
+    # 线性叠加误差 < 0.5 lx
+    d_pt = IesDistribution.from_ies_file(g_pt["ies_path"])
+    d_lin = IesDistribution.from_ies_file(g_lin["ies_path"])
+    fixtures = [
+        *[PhotoFixture(x=p["x"], y=p["y"], height=3.98 - 0.75, distribution=d_pt, power_w=g_pt["power_w"]) for p in pts_point],
+        *[PhotoFixture(x=p["x"], y=p["y"], height=3.98 - 0.75, distribution=d_lin, power_w=g_lin["power_w"]) for p in pts_linear],
+    ]
+    full = evaluate_ies_field(ROOM_RECT, fixtures, spacing=0.75, maintenance_factor=0.80, occlusion=True)
+    assert abs(top["predicted_avg_lx"] - full["predicted_avg_lx"]) < 0.5
+    assert abs(top["predicted_u0"] - full["predicted_u0"]) < 0.01
