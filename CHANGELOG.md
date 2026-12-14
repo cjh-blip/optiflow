@@ -3,6 +3,9 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.7.1 — 2026-12-14
+- **清零 B-14（`BLOCKED.md`）**：配合 `optiflow-app v1.7.1` 在 `standalone/app_http.py` 补齐 `Handler.do_DELETE` 鉴权与 `dispatch_delete` 转发并经真实 HTTP `DELETE /api/meta/lessons?id=...` 端到端单测验证，标记 B-14 已闭环。
+
 ## v1.7.0 — 2026-12-14
 - **Oracle 校准误差带两档门禁联动（`illuminance_calibration.py`、`scripts/calibrate_oracle.py`）**：新增 `build_calibration_band()` 与校准脚本 `calibration_band` 输出；未满足 `>= 20` 独立去重房型与盲测门槛时维持 `uncalibrated_relative_ranking_only`，仅作相对排名提示，绝不越级标 `v2.0.0`。
 

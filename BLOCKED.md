@@ -213,8 +213,8 @@ OptiFlow 的 `pyproject.toml` 依赖仍只有 `pydantic`，`requirements.txt` �
 - Agent 会话处于跨桌面隔离环境，无法直接操控桌面上的 DIALux UIA，亦无法在离线环境下采集 `>= 20` 独立去重房型 + `20%` 盲测集真实 DIALux 报表。
 - 因此离线全量跑通后，真实桌面端 DIALux Tier 2 复算与 `>= 20` 房 Oracle 盲测校准须交由用户在真实桌面复验，本次按约定维持 `calibration_status = "uncalibrated_relative_ranking_only"` 且绝不标 `v2.0.0`。
 
-## B-14 `standalone/app_http.py` 白名单边界（`DELETE /api/meta/lessons`）
-- 本轮白名单限定修改 `standalone/app_routes_ext.py` 与 `standalone/app_meta.py`，禁止修改 `standalone/app_http.py`。
-- 因 `app_http.py` 当前仅定义 `do_GET` / `do_POST`（无 `do_DELETE`），本轮将 `POST /api/meta/lessons`（支持 `{"action": "delete", "id": ...}`）作为完整可用的删除接口，并在 `app_routes_ext.py` 预置 `dispatch_delete(handler)` 经单测直接验证；待后续放开 `app_http.py` 白名单后补充 4 行 `do_DELETE` 转发即可接通 HTTP `DELETE` 动词。
+## B-14 `standalone/app_http.py` 白名单边界（`DELETE /api/meta/lessons`）→ ✅ 已闭环（2026-12-14 · v1.7.1）
+- `standalone/app_http.py` 已补齐 `Handler.do_DELETE`（含 `_authorized()` token 校验、`LAST_HIT` 心跳与异常 JSON 兜底）并转发至 `app_routes_ext.dispatch_delete(self, b)`。
+- `tests/test_v150_lessons_api_and_privacy.py::test_meta_lessons_http_delete_verb_and_auth` 已实测通过真实 HTTP `DELETE /api/meta/lessons?id=...`、重复删除 `404`、未知路由 `404` 与未带 token `401` 鉴权拦截。
 
 

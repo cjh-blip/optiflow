@@ -1105,3 +1105,8 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - `illuminance_calibration.py` 新增 `build_calibration_band()`，`scripts/calibrate_oracle.py` 在达标时附带 `calibration_band`（80%/95% 区间）并与 `assumptions.audit_assumptions()` 两档联动；
 - 在未采集 `>= 20` 独立去重房型 + 20% 盲测集真实 DIALux 报表前，严格保留 `uncalibrated_relative_ranking_only`（不越级标 `v2.0.0`）。
 
+### v1.7.1 —— PATCH 清零 B-14（HTTP `DELETE /api/meta/lessons` 闭环）✅
+- `optiflow-app/standalone/app_http.py` 补齐 `Handler.do_DELETE`（带 `_authorized()` 鉴权与 `app_routes_ext.dispatch_delete` 转发，772 行 `<= 800`）；
+- `tests/test_v150_lessons_api_and_privacy.py` 新增 `test_meta_lessons_http_delete_verb_and_auth` 验证真实 HTTP `DELETE` 与 `401/404` 拦截，`BLOCKED.md` 标记 B-14 已闭环；
+- 双仓实测：`optiflow-app` `build_ui.py --check ok`、`284 passed, 42 skipped`；`OptiFlow` `849 passed, 10 skipped`。
+
