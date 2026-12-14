@@ -80,7 +80,6 @@ src/optiflow/
   purpose_infer.py     图纸空间与模糊家具语义用途辅助识别（Phase 7）
   intent_actions.py    白名单受控对话式改参 + diff 预览（Phase 7）
   gb_rag.py            GB/T 50034-2024 核验条文检索与 PDF 页码溯源（Phase 7）
-  illuminance_calibration.py  Oracle 校准脚本与未标定边界记录
   shell.py             极简壳的页面加载器
   web/index.html       单页「说目标 → 出结果」（自包含，不引 CDN）
   workbench/           通用自动化工作台（Task / Trigger / Flow / Dispatcher / Config）
@@ -244,7 +243,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 
 1. **干净 clone 会少跑 2 条测试**：`test_exporter_stf.py` 有两条 `skipif` 依赖 `build/` 产物
    （`room_layout.json` / `test_room_1.stf`），而 `build/` 在 `.gitignore` 里。是 skip，不是失败。
-   实测：本机全量 `762 passed / 10 skipped`（2026-12-09，83 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
+   实测：本机全量 `838 passed, 10 skipped`（2026-12-14，80.50 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
 2. **`.gitattributes` 强制 `*.stf` 保持 LF**：本机 `core.autocrlf=true`，CRLF 会让按字节比对的
    判卷基准在干净 clone 里假红（实测 2506B vs 2384B），已加防护并复测通过。
 3. **双 pythonpath 将长期保留**：`pyproject.toml` 同时挂 `"src"` 与 `"."`。被搬测试的
@@ -289,6 +288,8 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 | 报告组装器（评价点④） | ✅ Markdown ＋ DOCX 主路径完成（7 块；PPT 导出待接） |
 | P1② DIALux 真机 UI 与落灯 | ✅ **已跑到底**（2026-10-11 同源链：房间/家具/灯具/计算/31 页报表，逐位对账成立；灯具以阵列形态建成） |
 | 真机链动作契约 | ✅ 前置条件四节定案（空项目导入 / 另存不覆盖 / UGR 真灯 / 家具口径 `furniture.from_ir` 单源，2026-10-28） |
+| Phase 6 离线光度与校准脚手架 | ✅ `IesDistribution` / A1 直接照度评估 / DALI 调光 / SVG 看板 / Top-K 快选 / `calibrate_oracle.py` 已落地；因历史实测仅 1 种独立房型（`< 20`），标定状态严格保持 `uncalibrated_relative_ranking_only` |
+| Phase 7 受控大模型与 RAG | ✅ `llm_client` / `purpose_infer` / `intent_actions` / `gb_rag`（`v1.0.0`，无模型配置时 100% 离线确定性自足） |
 | P3 Creo 适配器 | ⛔ 需装机（本机未装 Creo/PTC） |
 | P4 Zemax 适配器（ZPL 降级路） | ⛔ 需装机（本机未装 Zemax） |
 
