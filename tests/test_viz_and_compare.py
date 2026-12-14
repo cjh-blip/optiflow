@@ -60,6 +60,17 @@ def test_marching_squares_and_isolux_svg() -> None:
     assert "预估轨" in svg
     assert "<path" in svg
 
+    fixed_svg = render_isolux_svg(
+        ROOM_RECT,
+        ev["grid"]["xs"],
+        ev["grid"]["ys"],
+        ev["grid"]["values"],
+        vmin=0.0,
+        vmax=1000.0,
+    )
+    _parse_svg(fixed_svg)
+    assert ">1000 lx<" in fixed_svg and ">0 lx<" in fixed_svg
+
 
 def test_ugr_lollipop_empty_and_measured_states() -> None:
     empty_svg = render_ugr_lollipop_svg([])

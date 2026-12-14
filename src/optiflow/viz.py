@@ -205,6 +205,8 @@ def render_isolux_svg(
     source_track: str = "predicted",
     levels: Optional[Sequence[float]] = None,
     title: str = "工作面等照度线分布",
+    vmin: Optional[float] = None,
+    vmax: Optional[float] = None,
 ) -> str:
     """渲染工作面伪彩色热力图 + Marching Squares 等照度线矢量 SVG（< 150 KB）。"""
     width, height = 780.0, 520.0
@@ -212,8 +214,12 @@ def render_isolux_svg(
     to_px, scale = _viewport_transform(ring, width, height)
 
     valid_vals = [float(v) for row in E_grid for v in row if v is not None]
-    vmin = min(valid_vals) if valid_vals else 0.0
-    vmax = max(valid_vals) if valid_vals else 100.0
+    data_min = min(valid_vals) if valid_vals else 0.0
+    data_max = max(valid_vals) if valid_vals else 100.0
+    scale_min = float(vmin) if vmin is not None else data_min
+    scale_max = float(vmax) if vmax is not None else data_max
+    if scale_max <= scale_min:
+        scale_max = scale_min + 1.0
 
     parts: List[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(width)} {int(height)}" '
@@ -235,7 +241,7 @@ def render_isolux_svg(
             if v is None:
                 continue
             sx, sy = to_px(float(x_m), float(y_m))
-            col = _heat_color(float(v), vmin, vmax)
+            col = _heat_color(float(v), scale_min, scale_max)
             parts.append(
                 f'<rect x="{sx - cw * 0.5:.1f}" y="{sy - ch * 0.5:.1f}" '
                 f'width="{cw:.1f}" height="{ch:.1f}" fill="{col}"/>'
@@ -244,10 +250,10 @@ def render_isolux_svg(
 
     # 2) Marching Squares 等照度线
     if levels is None:
-        if vmax > vmin + 10.0:
-            step_vals = np.linspace(vmin + 0.15 * (vmax - vmin), vmax - 0.12 * (vmax - vmin), 5)
+        if data_max > data_min + 10.0:
+            step_vals = np.linspace(data_min + 0.15 * (data_max - data_min), data_max - 0.12 * (data_max - data_min), 5)
             lvl_list = [round(float(v) / 10.0) * 10.0 for v in step_vals]
-            lvl_list = sorted({v for v in lvl_list if vmin < v < vmax})
+            lvl_list = sorted({v for v in lvl_list if data_min < v < data_max})
         else:
             lvl_list = []
     else:
@@ -298,16 +304,16 @@ def render_isolux_svg(
     n_bins = 20
     bh = bar_h / n_bins
     for b in range(n_bins):
-        val = vmax - (vmax - vmin) * (b / max(n_bins - 1, 1))
-        col = _heat_color(val, vmin, vmax)
+        val = scale_max - (scale_max - scale_min) * (b / max(n_bins - 1, 1))
+        col = _heat_color(val, scale_min, scale_max)
         parts.append(f'<rect x="{bar_x:.1f}" y="{bar_y + b * bh:.1f}" width="{bar_w}" height="{bh + 0.8:.1f}" fill="{col}"/>')
     parts.append(f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="{bar_w}" height="{bar_h:.1f}" fill="none" stroke="#475569" stroke-width="1"/>')
-    for frac, val in ((0.0, vmax), (0.5, 0.5 * (vmin + vmax)), (1.0, vmin)):
+    for frac, val in ((0.0, scale_max), (0.5, 0.5 * (scale_min + scale_max)), (1.0, scale_min)):
         ty = bar_y + frac * bar_h + 4.0
         parts.append(f'<text x="{bar_x + bar_w + 6:.1f}" y="{ty:.1f}" font-size="11" fill="#334155">{val:.0f} lx</text>')
     parts.append(
         f'<text x="20" y="{height - 14:.1f}" font-size="11" fill="#475569">'
-        f'Min {vmin:.0f} lx · Max {vmax:.0f} lx · 等照度线单位 lx</text>'
+        f'Min {data_min:.0f} lx · Max {data_max:.0f} lx · 等照度线单位 lx</text>'
     )
     parts.append("</g></svg>")
     return "\n".join(parts)
