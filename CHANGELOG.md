@@ -3,6 +3,18 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.0.0 — 2026-12-14
+
+与 `optiflow-app v1.0.0` 同批完成 Phase 7 终极大升级：接入 OpenAI 兼容大模型客户端、空间/家具语义识别、受控对话改参 diff 预览与 GB/T 50034-2024 条文 RAG 检索（无模型配置时 100% 离线确定性自足）。
+
+### 主要变化
+
+- **OpenAI 兼容网关客户端（`optiflow.llm_client`）**：纯 Python stdlib 实现，支持本机 Magpie（`127.0.0.1:3425`）与任意 OpenAI 兼容接口（访问回环地址显式绕过系统代理）；未配置或不可达时安全返回 `llm_unconfigured` / `llm_unreachable`。
+- **图纸空间与家具语义用途辅助识别（`optiflow.purpose_infer`）**：接通 `plan_summary.evaluation_mode` 与 `PURPOSE_MODES`，输出视频会议室 `750 lx` / 会议室 `300 lx` / 模糊圆桌候选与置信度；置信度 `< 0.70` 强制保持 `ask`，全量带 `requires_confirmation=True` 不自动落盘。
+- **受控对话式改参（`optiflow.intent_actions`）**：将自然语言指令解析为白名单动作 JSON 与 `before -> after` 参数 diff 预览（`dry_run=True`），拦截越界写文件动作。
+- **GB/T 50034-2024 条文 RAG 精确检索（`optiflow.gb_rag`）**：内置经扫描版 PDF 核验的表 4.1.4 / 4.2.1 / 4.3.1 / 5.1.2 / 5.3.2 / 5.3.8 / 6.3.5 / 6.3.15 条文索引并兼容本地 `clauses.json`，每条带准确 PDF 页码与印刷页码溯源及一键套用判据载荷。
+- **验证基线（2026-12-14）**：新增 `tests/test_v100_llm_modules.py`（4 条）；`cross_parser_parity.py` 4/4 逐字一致；全量 `pytest -q` 实测 `838 passed, 10 skipped`。
+
 ## v0.15.0 — 2026-12-14
 
 与 `optiflow-app v0.15.0` 同批发布，新增 A1 进程内 IES 评估器 vs DIALux Oracle 批量校准与诚实门禁脚本。
