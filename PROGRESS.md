@@ -1066,3 +1066,18 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - **门禁**：456 passed / 3 skipped、ruff 0（2026-10-28 Mac 实跑）；跨仓同图 4/4。
 - **推送**：optiflow main `4c5a50a`、dialux-compiler `58d75a2`、optiflow-app `8a1f7a7`、workbench `83398b4`、desktop `43895ae`；远端已合分支全删。
 - **协同机制变更**：交接区新立 `协同状态板.md`（Syncthing 秒级双向，2026-10-28 cjh 选「轻量恢复」）；日常状态走板，信件只用于长说明。
+
+---
+
+## v1.1+ 元认知智能体升级开工回执（2026-12-14）
+
+- **目标**：沿 `v1.1.0 → v1.2.0 → v1.3.0 → v1.4.0 → v1.5.0 → v1.6.0 → v1.7.0` 渐进把光枢升级为元认知照明设计智能体（全真机/20+房校准闭环未齐前绝不标 `v2.0.0`）。
+- **已核基线**：`OptiFlow` (`25d5eb3`, `uv.lock` 未跟踪) `838 passed, 10 skipped`；`optiflow-app` (`b900aa3`) `build_ui --check ok` + `274 passed, 42 skipped`。
+- **顺序**：`v1.1.0`（假设审计+What-If）→ `v1.2.0`（元策略）→ `v1.3.0`（物理归因）→ `v1.4.0`（有界纠偏）→ `v1.5.0`（经验账本）→ `v1.6.0`（三门 UI）→ `v1.7.0`（Oracle 误差带）。
+- **最大风险**：① 沙箱跨桌面隔离无法操作真机 DIALux UIA 与 20+ 房校准；② `delivery.py`/`app_meta.py` 800 行门禁；③ `ui_baseline_metrics` ±1px 锁死；④ `optiflow_repo` 裸环境快照同步。
+
+### v1.1.0 —— 假设审计 + What-If 敏感性与防篡改校核 ✅
+- 新增 `src/optiflow/assumptions.py`、`src/optiflow/sensitivity.py`、`tests/test_v110_assumptions_sensitivity.py`；
+- 壳侧新增 `standalone/app_meta.py`、`tests/test_v110_meta_api_and_delivery.py`，接入 `app_routes_ext.py` 与 `delivery.py`；
+- 反向验证：向 LLM 解释输出桩注入错误照度 `888.8 lx`/`999.9 lx`，`verify_explanation_numbers` 拦截回退确定性模板；还原真实照度后全绿。
+

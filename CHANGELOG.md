@@ -3,6 +3,15 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.1.0 — 2026-12-14
+
+与 `optiflow-app v1.1.0` 同批落地元认知 M1（输入假设三态审计）与 M4（4 维 What-If 敏感性扫描、淘汰账本与 LLM 数值防篡改校核闸），100% 离线确定性可跑（纯标准库 + NumPy）。
+
+### 主要变化
+
+- **输入假设三态审计（`optiflow.assumptions`）**：区分 `known_from_source` / `assumed_with_default` / `must_ask`，显式挂牌默认层高/工作面/反射比/MF/预算等级，未解决 `eval_plan=ask`、低置信用途或灯具映射冲突时拦截自动优化，并附带物理误差边界声明。
+- **What-If 敏感性与防篡改闸（`optiflow.sensitivity`）**：4 维扰动扫描（反射比/MF/挂高 Z/DALI 调光裕量）实测 `< 150 ms`，全字段带 `predicted_` 前缀；内置 `build_rejection_ledger` 与 `verify_explanation_numbers`（发现大模型输出数值与上游不一致时立即拦截回退确定性模板）。
+
 ## v1.0.0 — 2026-12-14
 
 与 `optiflow-app v1.0.0` 同批完成 Phase 7 终极大升级：接入 OpenAI 兼容大模型客户端、空间/家具语义识别、受控对话改参 diff 预览与 GB/T 50034-2024 条文 RAG 检索（无模型配置时 100% 离线确定性自足）。

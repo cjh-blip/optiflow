@@ -202,3 +202,19 @@ OptiFlow 的 `pyproject.toml` 依赖仍只有 `pydantic`，`requirements.txt` �
 - **P3 Creo / P4 Zemax**：本机未装（`/c/Program Files` 下没有 PTC / Zemax / ANSYS）。
   计划文档写的是「装机后启用」，所以只能留白接口，不能假装做完。
 
+---
+
+# 2026-12-14 v1.1.0+ 元认知升级阻塞与外部待复验项
+
+## B-12 既有未跟踪文件 `uv.lock`
+- `D:\dev\OptiFlow\uv.lock`（mtime `2026/11/30 14:08:21`）为开工前即存在的未跟踪文件，严禁触碰、删除或 `git add`。
+
+## B-13 沙箱跨桌面隔离与 20+ 房 DIALux 真机双环校准
+- Agent 会话处于跨桌面隔离环境，无法直接操控桌面上的 DIALux UIA，亦无法在离线环境下采集 `>= 20` 独立去重房型 + `20%` 盲测集真实 DIALux 报表。
+- 因此离线全量跑通后，真实桌面端 DIALux Tier 2 复算与 `>= 20` 房 Oracle 盲测校准须交由用户在真实桌面复验，本次按约定维持 `calibration_status = "uncalibrated_relative_ranking_only"` 且绝不标 `v2.0.0`。
+
+## B-14 `standalone/app_http.py` 白名单边界（`DELETE /api/meta/lessons`）
+- 本轮白名单限定修改 `standalone/app_routes_ext.py` 与 `standalone/app_meta.py`，禁止修改 `standalone/app_http.py`。
+- 因 `app_http.py` 当前仅定义 `do_GET` / `do_POST`（无 `do_DELETE`），本轮将 `POST /api/meta/lessons`（支持 `{"action": "delete", "id": ...}`）作为完整可用的删除接口，并在 `app_routes_ext.py` 预置 `dispatch_delete(handler)` 经单测直接验证；待后续放开 `app_http.py` 白名单后补充 4 行 `do_DELETE` 转发即可接通 HTTP `DELETE` 动词。
+
+
