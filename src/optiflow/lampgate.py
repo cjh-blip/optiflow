@@ -211,6 +211,17 @@ def _check_url(url: str, allowed_hosts: Any) -> Tuple[bool, str]:
 
 # ---------------------------------------------------------------- 通用过滤
 
+def _kind_matches(item_kind: Any, wanted_kind: str) -> bool:
+    """灯具类型过滤：``point`` 兼容点式、筒灯(downlight)与面板灯(panel)。"""
+    w = str(wanted_kind or "").strip().lower()
+    if not w:
+        return True
+    ik = str(item_kind or "").strip().lower()
+    if w == "point":
+        return ik in {"point", "downlight", "panel"}
+    return ik == w
+
+
 def _match_filters(item: Dict[str, Any], q: str, kind: str, cct_k: Any,
                    max_power_w: Any, min_flux_lm: Any) -> bool:
     """对统一条目做 q/kind/cct_k/max_power_w/min_flux_lm 过滤（None 字段不硬判）。"""
@@ -220,7 +231,7 @@ def _match_filters(item: Dict[str, Any], q: str, kind: str, cct_k: Any,
                        ("item_id", "model", "lumcat", "manufacturer", "source_url")).lower()
         if ql not in hay:
             return False
-    if kind and item.get("kind") != kind:
+    if kind and not _kind_matches(item.get("kind"), kind):
         return False
     if cct_k is not None:
         c = item.get("cct_k")
@@ -329,7 +340,7 @@ class LocalAdapter(LampSourceAdapter):
                           row.get("manufacturer"), row.get("lumcat"), row.get("lum_cat"))
                 if not any(v and ql in str(v).lower() for v in fields):
                     continue
-            if kind and row.get("kind") != kind:
+            if kind and not _kind_matches(row.get("kind"), kind):
                 continue
             if cct_k is not None:
                 c = row.get("cct_k")

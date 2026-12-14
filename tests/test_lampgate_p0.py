@@ -430,3 +430,10 @@ def test_ieslibrary_two_hop_chash_page(tmp_path) -> None:
     assert r1["ok"] is True and r1["ies_ok"] is True
     assert len(calls) == 2 and "cHash=abc123" in calls[1]
     assert Path(r1["ies_path"]).read_bytes() == sample_ies
+
+
+def test_search_lamps_local_point_matches_panel_and_downlight():
+    res = search_lamps(source="local", kind="point", limit=50)
+    assert res["ok"] is True and res["count"] == 19
+    kinds = {it.get("kind") for it in res["items"]}
+    assert kinds == {"panel", "downlight"}
