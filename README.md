@@ -6,7 +6,7 @@
 - 平台角色：工具集（对外暴露能力），编排交给 AI agent；平台另置统一入口
 - 计划文档：`plans/20260910_光学软件统一平台骨架_计划.md`（计划库）
 
-> **版本口径**：当前正式发布为 **光枢 v1.0.0**（2026-12-14，与 [optiflow-app v1.0.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v1.0.0) 同步 Release，`dialux-compiler` 维持 `v0.11.0`，详见 [CHANGELOG.md](CHANGELOG.md)）；开发分支 `feat/v0.7-line-compose` 已本地渐进推进至 **v1.7.0**（元认知照明设计智能体离线闭环，未合 `main` / 未发 Release / 未标 `v2.0.0`）。
+> **版本口径**：当前正式发布为 **光枢 v1.0.0**（2026-12-14，与 [optiflow-app v1.0.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v1.0.0) 同步 Release，`dialux-compiler` 维持 `v0.11.0`，详见 [CHANGELOG.md](CHANGELOG.md)）；开发分支 `feat/v0.7-line-compose` 已本地渐进推进至 **v1.10.0**（元认知照明设计智能体离线闭环 + 跨角色混配与倾角/DALI 联合优化 + 多故障压缩基准，未合 `main` / 未发 Release / 未标 `v2.0.0`）。
 
 ## 架构一句话
 
@@ -82,9 +82,9 @@ src/optiflow/
   gb_rag.py            GB/T 50034-2024 核验条文检索与 PDF 页码溯源（Phase 7）
   assumptions.py       三态输入假设审计与物理/标定边界声明（v1.1.0）
   sensitivity.py       4 维 What-If 敏感性扫描与 LLM 数值防篡改校核（v1.1.0）
-  meta_strategy.py     4 套场景策略画像与 Tier 0/1 计算分层路由（v1.2.0）
+  meta_strategy.py     4 套场景策略画像与 Tier 0/1 计算分层路由及跨角色策略（v1.2.0 / v1.8.0）
   physics_diagnoser.py 6 类物理归因诊断故障码（v1.3.0）
-  self_correct.py      MAX_ROUNDS=3 有界自纠偏状态机与 L2 人工跃迁（v1.4.0）
+  self_correct.py      MAX_ROUNDS=3 有界自纠偏状态机与倾角/DALI 联合纠偏及 L2 人工跃迁（v1.4.0 / v1.8.0）
   lessons_memory.py    跨项目经验账本，仅作软提示（v1.5.0）
   illuminance_calibration.py  Oracle 校准两档误差带（v1.7.0，未满 20 房保持未标定）
   shell.py             极简壳的页面加载器
@@ -93,8 +93,9 @@ src/optiflow/
   algo/                算法层（P2 / Phase 6）：先算后验的「算」那一半，纯 Python/NumPy
     lumen.py           光通量法：房间指数 / 利用系数 / 灯具数量 / 平均照度
     layout.py          布灯排布：居中网格 + 距高比约束 + 边缘间距因子
-    uniformity.py      逐点法与 LM-63 IesDistribution：均匀度 U0 / U1
-    photometry_eval.py A1 进程内 IES 评估、响应矩阵与 Top-K 快速选灯
+    uniformity.py      逐点法与 LM-63 IesDistribution：均匀度 U0 / U1（支持 tilt_deg）
+    photometry_eval.py A1 进程内 IES 评估、响应矩阵与 Top-K 快速选灯（支持 tilt_deg / role）
+    tilt_role_opt.py   跨角色多品牌混配与 (tilt_deg, dimming) 联合优化（v1.8.0）
     dimming.py         DALI 调光线性求解（PGD + BB + 节能/舒适加权）
     engine.py          串起来：TaskSpec → 方案 + 合规判定 + 诚实性说明
   adapters/
@@ -250,7 +251,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 
 1. **干净 clone 会少跑 2 条测试**：`test_exporter_stf.py` 有两条 `skipif` 依赖 `build/` 产物
    （`room_layout.json` / `test_room_1.stf`），而 `build/` 在 `.gitignore` 里。是 skip，不是失败。
-   实测：本机全量 `849 passed, 10 skipped`（2026-12-14，81.65 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
+   实测：本机全量 `854 passed, 10 skipped`（2026-12-14，146.90 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
 2. **`.gitattributes` 强制 `*.stf` 保持 LF**：本机 `core.autocrlf=true`，CRLF 会让按字节比对的
    判卷基准在干净 clone 里假红（实测 2506B vs 2384B），已加防护并复测通过。
 3. **双 pythonpath 将长期保留**：`pyproject.toml` 同时挂 `"src"` 与 `"."`。被搬测试的
@@ -297,7 +298,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 | 真机链动作契约 | ✅ 前置条件四节定案（空项目导入 / 另存不覆盖 / UGR 真灯 / 家具口径 `furniture.from_ir` 单源，2026-10-28） |
 | Phase 6 离线光度与校准脚手架 | ✅ `IesDistribution` / A1 直接照度评估 / DALI 调光 / SVG 看板 / Top-K 快选 / `calibrate_oracle.py` 已落地；因历史实测仅 1 种独立房型（`< 20`），标定状态严格保持 `uncalibrated_relative_ranking_only` |
 | Phase 7 受控大模型与 RAG | ✅ `llm_client` / `purpose_infer` / `intent_actions` / `gb_rag`（`v1.0.0`，无模型配置时 100% 离线确定性自足） |
-| v1.1.0–v1.7.0 元认知设计智能体（离线闭环） | ✅ `assumptions` / `sensitivity` / `meta_strategy` / `physics_diagnoser` / `self_correct` / `lessons_memory` + `build_calibration_band()` 已在开发分支落地；因沙箱跨桌面隔离与 `< 20` 独立房型实测，维持 `uncalibrated_relative_ranking_only`（未标 `v2.0.0`） |
+| v1.1.0–v1.10.0 元认知设计智能体与对标硬增量（离线闭环） | ✅ `assumptions` / `sensitivity` / `meta_strategy` / `physics_diagnoser` / `self_correct` / `lessons_memory` + `build_calibration_band()` 已落地；新增 `v1.7.1`（B-14 HTTP DELETE 闭环）、`v1.8.0`（`tilt_deg` + `algo/tilt_role_opt.py` 跨角色混配与倾角/DALI 联合优化）、`v1.9.0`（壳侧零依赖 2.5D/3D 轴测预览）、`v1.10.0`（多故障 `<= 3` 轮 / `< 500 ms` 离线压缩基准）；因沙箱跨桌面隔离与 `< 20` 独立房型实测，维持 `uncalibrated_relative_ranking_only`（未标 `v2.0.0`） |
 | P3 Creo 适配器 | ⛔ 需装机（本机未装 Creo/PTC） |
 | P4 Zemax 适配器（ZPL 降级路） | ⛔ 需装机（本机未装 Zemax） |
 
