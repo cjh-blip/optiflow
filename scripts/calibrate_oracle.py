@@ -25,6 +25,7 @@ if str(SRC) not in sys.path:
 
 from optiflow.algo import IesDistribution, Lambertian, PhotoFixture, evaluate_ies_field
 from optiflow.eval_plan import _extract_spaces_and_main, build_eval_plan
+from optiflow.illuminance_calibration import build_calibration_band
 from optiflow.lamp_library import parse_ies_cached
 
 
@@ -263,7 +264,7 @@ def evaluate_oracle_dataset(
         blocking.append("no_valid_samples")
 
     calibrated = len(blocking) == 0
-    return {
+    report = {
         "ok": True,
         "calibrated": calibrated,
         "calibration_status": "calibrated_within_10pct" if calibrated else "uncalibrated_relative_ranking_only",
@@ -291,6 +292,8 @@ def evaluate_oracle_dataset(
         "results": rows,
         "skipped": skipped,
     }
+    report["calibration_band"] = build_calibration_band(report)["calibration_band"]
+    return report
 
 
 def _find_ir_for_archived_run(run_dir: Path, manifest: Dict[str, Any]) -> Optional[Path]:

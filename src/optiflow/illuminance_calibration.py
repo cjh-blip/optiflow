@@ -11,7 +11,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+import math
+from typing import Any, Dict, List, Optional, Sequence
 
 DIALux_ILLUMINANCE_CALIBRATION: Dict[str, Any] = {
     "case": "DIALux d90a5afe / 36 盏 OPPLE 面板灯",
@@ -76,8 +77,84 @@ def calibration_metric_status() -> str:
     return "single_case:-15.4%"
 
 
+def _quantile(vals: Sequence[float], q: float) -> float:
+    s = sorted(float(v) for v in vals)
+    if not s:
+        return 0.0
+    idx = (len(s) - 1) * max(0.0, min(1.0, q))
+    lo, hi = int(math.floor(idx)), int(math.ceil(idx))
+    if lo == hi:
+        return s[lo]
+    return s[lo] * (1.0 - (idx - lo)) + s[hi] * (idx - lo)
+
+
+def build_calibration_band(
+    oracle_report: Optional[Dict[str, Any]],
+    *,
+    predicted_avg_lx: Optional[float] = None,
+) -> Dict[str, Any]:
+    """根据 Oracle 对账报告与 >=20 房/盲测门禁输出两档校准误差带。"""
+    rep = oracle_report if isinstance(oracle_report, dict) else {}
+    summary = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    gate = rep.get("gate") if isinstance(rep.get("gate"), dict) else {}
+    min_rooms = int(gate.get("min_rooms") or 20)
+    min_blind = int(gate.get("min_blind_rooms") or 4)
+    min_rate = float(gate.get("blind_pass_rate_min") or 0.90)
+
+    n_dist = int(summary.get("n_distinct_rooms") or 0)
+    n_blind = int(summary.get("n_blind_distinct_rooms") or 0)
+    b_rate = summary.get("blind_pass_rate")
+    calibrated = bool(
+        rep.get("calibrated")
+        and n_dist >= min_rooms
+        and n_blind >= min_blind
+        and b_rate is not None
+        and float(b_rate) >= min_rate
+    )
+
+    if not calibrated:
+        reasons = list(rep.get("blocking_reasons") or [])
+        if not reasons:
+            reasons.append("oracle_gate_not_met")
+        return {
+            "calibrated": False,
+            "calibration_status": "uncalibrated_relative_ranking_only",
+            "n_distinct_rooms": n_dist,
+            "n_blind_distinct_rooms": n_blind,
+            "blocking_reasons": reasons,
+            "calibration_band": None,
+        }
+
+    results = [r for r in (rep.get("results") or []) if isinstance(r, dict) and r.get("rel_err_avg_pct") is not None]
+    errs = [float(r["rel_err_avg_pct"]) for r in results]
+    p80 = round(_quantile(errs, 0.80) if errs else float(summary.get("p90_rel_err_pct") or 10.0), 2)
+    p95 = round(_quantile(errs, 0.95) if errs else float(summary.get("worst_rel_err_pct") or 12.0), 2)
+    band: Dict[str, Any] = {
+        "n_distinct_rooms": n_dist,
+        "n_blind_distinct_rooms": n_blind,
+        "blind_pass_rate": round(float(b_rate), 3),
+        "p80_rel_err_pct": p80,
+        "p95_rel_err_pct": p95,
+    }
+    if predicted_avg_lx is not None and predicted_avg_lx > 0:
+        p_lx = float(predicted_avg_lx)
+        band["predicted_avg_lx"] = round(p_lx, 1)
+        band["band_80_lx"] = [round(p_lx * (1.0 - p80 / 100.0), 1), round(p_lx * (1.0 + p80 / 100.0), 1)]
+        band["band_95_lx"] = [round(p_lx * (1.0 - p95 / 100.0), 1), round(p_lx * (1.0 + p95 / 100.0), 1)]
+
+    return {
+        "calibrated": True,
+        "calibration_status": "calibrated_with_band",
+        "n_distinct_rooms": n_dist,
+        "n_blind_distinct_rooms": n_blind,
+        "blocking_reasons": [],
+        "calibration_band": band,
+    }
+
+
 __all__ = [
     "DIALux_ILLUMINANCE_CALIBRATION",
+    "build_calibration_band",
     "calibration_assumption",
     "calibration_metric_status",
     "k_scaling_assumption",

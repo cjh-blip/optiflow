@@ -1101,3 +1101,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 壳侧接入 `GET /api/meta/gates`、`POST /api/meta/gate_decide`（Gate 3 缺 DIALux 实测硬拒绝 `compliance_verified`）与 `#meta-drawer` 4 页签 UI；
 - `build_ui.py --check ok`、Edge headless 三档视口亮/暗双主题零溢出零遮挡、旧 `run_id` 兼容与现役服务端模块全员 `<= 800` 行通过。
 
+### v1.7.0 —— Oracle 校准误差带两档门禁联动 ✅
+- `illuminance_calibration.py` 新增 `build_calibration_band()`，`scripts/calibrate_oracle.py` 在达标时附带 `calibration_band`（80%/95% 区间）并与 `assumptions.audit_assumptions()` 两档联动；
+- 在未采集 `>= 20` 独立去重房型 + 20% 盲测集真实 DIALux 报表前，严格保留 `uncalibrated_relative_ranking_only`（不越级标 `v2.0.0`）。
+

@@ -3,6 +3,9 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.7.0 — 2026-12-14
+- **Oracle 校准误差带两档门禁联动（`illuminance_calibration.py`、`scripts/calibrate_oracle.py`）**：新增 `build_calibration_band()` 与校准脚本 `calibration_band` 输出；未满足 `>= 20` 独立去重房型与盲测门槛时维持 `uncalibrated_relative_ranking_only`，仅作相对排名提示，绝不越级标 `v2.0.0`。
+
 ## v1.6.0 — 2026-12-14
 
 配合 `optiflow-app v1.6.0` 完成三大黄金决策门（Gate 1/2/3）与经验账本全链路协同界面与终审实测门禁接线（平台算法核心无结构性变更，全量门禁零回退）。
