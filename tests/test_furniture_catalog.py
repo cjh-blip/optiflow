@@ -130,3 +130,136 @@ def test_plan_furniture_from_ir_respects_208_fingerprint_gate(tmp_path: Path) ->
     plan_208 = plan_furniture_from_ir(ir_208, catalog_path=missing_csv)
     assert plan_208["items"][0]["category"] == "cabinet"
     assert plan_208["items"][0]["skip_calc_surface"] is True
+
+
+def test_missing_catalog_plan_is_honest_geometry_heuristic(tmp_path: Path) -> None:
+    """CSV 不存在时计划整体 ok 且诚实标 geometry_heuristic，绝不伪造 catalog 命中。"""
+    missing = tmp_path / "no_such_catalog.csv"
+    cat = load_furniture_catalog(missing)
+    assert cat["catalog_found"] is False
+    assert cat["catalog_source"] == "geometry_heuristic"
+    assert cat["catalog_sha256"] is None
+    assert cat["items"] == []
+
+    ir = {
+        "storeys": [
+            {
+                "level": 1,
+                "spaces": [
+                    {
+                        "id": "R1",
+                        "name": "会议室",
+                        "polygon": [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0]],
+                        "furniture": [
+                            {"id": "DESK_A", "room_id": "R1", "bbox": [1.0, 1.0, 2.4, 1.75]},
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    plan = plan_furniture_from_ir(ir, catalog_path=missing)
+    assert plan["ok"] is True
+    assert plan["catalog_source"] == "geometry_heuristic"
+    assert plan["catalog_sha256"] is None
+    assert plan["count"] == 1
+    # 每条家具只能走启发式，绝不能被伪造为 csv 命中
+    assert all(item["match_source"] == "heuristic" for item in plan["items"])
+    assert all(item["matched_file"] is None for item in plan["items"])
+
+
+def test_plan_furniture_from_ir_empty_furniture_returns_zero(tmp_path: Path) -> None:
+    """空 IR 家具：count == 0 且 items == []，不抛异常。"""
+    missing = tmp_path / "none.csv"
+    ir = {
+        "storeys": [
+            {
+                "level": 1,
+                "spaces": [
+                    {
+                        "id": "EMPTY_ROOM",
+                        "name": "空房",
+                        "polygon": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
+                        "furniture": [],
+                    }
+                ],
+            }
+        ]
+    }
+    plan = plan_furniture_from_ir(ir, catalog_path=missing)
+    assert plan["ok"] is True
+    assert plan["count"] == 0
+    assert plan["items"] == []
+    assert plan["by_category"] == {}
+
+
+def _write_min_catalog(tmp_path: Path) -> Path:
+    csv_path = tmp_path / "mini_catalog.csv"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "category,dim_source,dim_x_m,dim_y_m,dim_z_m,subcategory,file,name_main",
+                "Moebel,parsed,1.4,0.75,0.74,Tische,desk_a.stf,DeskA",
+                "Moebel,parsed,0.5,0.5,0.9,Stuehle,chair_a.stf,ChairA",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return csv_path
+
+
+def test_match_furniture_bbox_rotation_and_point_order_independent(tmp_path: Path) -> None:
+    """同一矩形以不同点序/角点排列传入，应命中同一最近邻（旋转/顺序无关）。"""
+    cat = load_furniture_catalog(_write_min_catalog(tmp_path))
+    assert cat["catalog_found"] is True
+    assert cat["indoor_parsed_rows"] == 2
+
+    orders = [
+        [1.0, 1.0, 2.4, 1.75],
+        [2.4, 1.75, 1.0, 1.0],
+        [1.0, 1.75, 2.4, 1.0],
+        [2.4, 1.0, 1.0, 1.75],
+    ]
+    results = [match_furniture_item({"id": "X", "bbox": o}, cat) for o in orders]
+    files = {r["matched_file"] for r in results}
+    cats = {r["category"] for r in results}
+    heights = {r["height_m"] for r in results}
+    assert files == {"desk_a.stf"}
+    assert cats == {"table"}
+    assert heights == {0.74}
+    # 归一化包围盒也应一致
+    bboxes = {tuple(r["bbox"]) for r in results}
+    assert bboxes == {(1.0, 1.0, 2.4, 1.75)}
+
+
+def test_category_keyword_and_height_boundaries_without_csv(tmp_path: Path) -> None:
+    """无 CSV 时关键词类别与高度边界：table 0.68~0.82、whiteboard==1.20、cabinet 0.50~2.30。"""
+    cat = load_furniture_catalog(tmp_path / "absent.csv")
+    assert cat["catalog_source"] == "geometry_heuristic"
+
+    table = match_furniture_item({"id": "DESK", "bbox": [1.0, 1.0, 2.4, 1.75]}, cat)
+    assert table["category"] == "table"
+    assert 0.68 <= table["height_m"] <= 0.82
+    assert table["skip_calc_surface"] is False
+
+    whiteboard = match_furniture_item({"id": "WB_1", "bbox": [0.0, 0.0, 0.07, 1.88]}, cat)
+    assert whiteboard["category"] == "whiteboard"
+    assert whiteboard["height_m"] == 1.20
+    assert whiteboard["skip_calc_surface"] is True
+
+    cabinet = match_furniture_item(
+        {"id": "CAB_1", "bbox": [0.0, 0.0, 1.2, 0.45]},
+        cat,
+        exclude_reason="柜/架（非桌面）",
+    )
+    assert cabinet["category"] == "cabinet"
+    assert 0.50 <= cabinet["height_m"] <= 2.30
+    assert cabinet["skip_calc_surface"] is True
+
+    # 关键词驱动：名称含 board 直接判白板；名称含 cabinet 直接判柜
+    wb_kw = match_furniture_item({"id": "F1", "name": "whiteboard panel", "bbox": [0.0, 0.0, 1.2, 0.9]}, cat)
+    assert wb_kw["category"] == "whiteboard"
+    cab_kw = match_furniture_item({"id": "F2", "name": "storage cabinet", "bbox": [0.0, 0.0, 1.2, 0.6]}, cat)
+    assert cab_kw["category"] == "cabinet"
+    assert 0.50 <= cab_kw["height_m"] <= 2.30
+

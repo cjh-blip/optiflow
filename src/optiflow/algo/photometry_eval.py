@@ -640,8 +640,8 @@ def recommend_lamp_plans(
     if not lamp_groups:
         return _rec_fail("no_drawing_luminaires", "图纸里没有可推荐的灯位分组")
     entries, err = _load_library_or_entries(library_entries)
-    if entries is None:
-        return _rec_fail("lamp_lib_missing", err)
+    if not entries:
+        return _rec_fail("lamp_lib_missing", err or "灯库为空，无法推荐方案")
 
     ring = _norm_ring(room_polygon)
     area = float(polygon_area(ring))

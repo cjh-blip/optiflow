@@ -3,6 +3,17 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v0.13.0 — 2026-12-14
+
+与 `optiflow-app v0.13.0` 同批发布，新增 `.evo` 家具检测分流、494 条外置家具库匹配与多组灯位 Top-K 快速选灯。
+
+### 主要变化
+
+- **`.evo` STEP 家具计数（`optiflow.adapters.dialux.evo_container`）**：`inspect_evo_container()` 新增 `FurnitureElement` / `FurniturePrototype` 统计与 `furniture_count` / `has_furniture` / `has_room` 字段，供场景三态分流。
+- **外置家具库匹配（`optiflow.furniture_catalog`）**：新建家具目录匹配器，按 `explicit` → `GUANGSHU_FURNITURE_CATALOG` → 外置 494 条 CSV（附 `catalog_sha256`）匹配类别与合理高度，缺失 CSV 时退回 `geometry_heuristic`，保留 208 图纸 bbox 指纹门禁。
+- **Top-K 快速选灯（`optiflow.algo.photometry_eval`）**：新增 `recommend_lamp_plans()` 多组灯位线性叠加筛选并补全空灯库守卫；输出严格带 `predicted_` 前缀与 `uncalibrated_relative_ranking_only` 标定状态。
+- **边界单测与跨仓同图**：新增 `evo_container`、`furniture_catalog`、`photometry_eval` 边界用例；`cross_parser_parity.py` 4/4 逐字一致；全量 `pytest -q` 实测 `830 passed, 10 skipped`（2026-12-14）。
+
 ## v0.12.0 — 2026-12-14
 
 与 `optiflow-app v0.12.0` 同批发布，新增在线灯具网关（`lampgate` P0）及同色标等照度看板支持。

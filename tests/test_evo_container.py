@@ -208,3 +208,66 @@ def test_furniture_element_detection(tmp_path: Path) -> None:
     assert info13["furniture_prototype_count"] == 3
     assert info13["has_furniture"] is True
     assert info13["has_room"] is True
+
+
+def test_furniture_prototype_count_separate_from_element_and_luminaire(tmp_path: Path) -> None:
+    """FurniturePrototype 与 FurnitureElement 各自独立计数，且不污染灯具计数。"""
+    evo = _make_synthetic_evo(
+        tmp_path / "sep.evo",
+        elem_count=4,
+        proto_kinds=("RealProduct",),
+        furniture_count=5,
+        furniture_proto_count=2,
+    )
+    info = inspect_evo_container(evo)
+    assert info["ok"] is True
+    # 灯具：4 个 element + 1 个 prototype
+    assert info["luminaire_count"] == 4
+    assert info["prototype_count"] == 1
+    # 家具：element 与 prototype 分开计数
+    assert info["furniture_count"] == 5
+    assert info["furniture_prototype_count"] == 2
+    assert info["has_furniture"] is True
+    assert info["has_room"] is True
+
+
+def test_corrupt_and_truncated_evo_return_error_without_exception(tmp_path: Path) -> None:
+    """损坏 / 非 zip / 截断的 .evo 必须返回错误码，不抛未捕获异常。"""
+    non_zip = tmp_path / "not_zip.evo"
+    non_zip.write_bytes(b"this is definitely not a zip archive")
+    info_non_zip = inspect_evo_container(non_zip)
+    assert info_non_zip["ok"] is False
+    assert info_non_zip["code"] == "invalid_evo"
+    verdict = verify_evo_against_plan(info_non_zip, expected_count=1)
+    assert verdict["ok"] is False
+
+    truncated = tmp_path / "truncated.evo"
+    with zipfile.ZipFile(truncated, "w") as zf:
+        zf.writestr("Project/ProjectData/ProjectData.dat", b"ISO-10303-21;")
+    truncated.write_bytes(truncated.read_bytes()[:12])  # 截断 zip 头
+    info_trunc = inspect_evo_container(truncated)
+    assert info_trunc["ok"] is False
+    assert info_trunc["code"] == "invalid_evo"
+
+
+def test_empty_evo_without_space_or_furniture(tmp_path: Path) -> None:
+    """空 .evo（无 Space 无家具）→ has_room / has_furniture 均为 False。"""
+    empty = tmp_path / "empty.evo"
+    lines = [
+        "ISO-10303-21;",
+        "HEADER;",
+        "ENDSEC;",
+        "DATA;",
+        "#1 = LuminaireElement (1, 'e-1', (0,0,0), #2, #3, #4);",
+        "ENDSEC;",
+        "END-ISO-10303-21;",
+    ]
+    with zipfile.ZipFile(empty, "w") as zf:
+        zf.writestr("Project/ProjectData/ProjectData.dat", "\n".join(lines).encode("utf-8"))
+    info = inspect_evo_container(empty)
+    assert info["ok"] is True
+    assert info["space_count"] == 0
+    assert info["furniture_count"] == 0
+    assert info["has_room"] is False
+    assert info["has_furniture"] is False
+

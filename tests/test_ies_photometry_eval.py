@@ -210,3 +210,112 @@ def test_recommend_lamp_plans_single_and_multi_group_superposition() -> None:
     full = evaluate_ies_field(ROOM_RECT, fixtures, spacing=0.75, maintenance_factor=0.80, occlusion=True)
     assert abs(top["predicted_avg_lx"] - full["predicted_avg_lx"]) < 0.5
     assert abs(top["predicted_u0"] - full["predicted_u0"]) < 0.01
+
+
+# ---------------------------------------------------------------- recommend_lamp_plans 边界
+def _make_point_photometry(watts: float = 30.0, lumens: float = 3000.0) -> Photometry:
+    return Photometry(
+        version="IESNA:LM-63-2002",
+        manufacturer="TEST",
+        lum_cat="Q",
+        luminaire="Q",
+        photometric_type=1,
+        units_type=2,
+        width=0.6,
+        length=0.6,
+        height=0.05,
+        input_watts=watts,
+        vertical_angles=(0.0, 30.0, 60.0, 90.0),
+        horizontal_angles=(0.0, 45.0, 90.0),
+        candela=(
+            (1000.0, 800.0, 400.0, 0.0),
+            (1000.0, 700.0, 300.0, 0.0),
+            (1000.0, 600.0, 200.0, 0.0),
+        ),
+        lumens=lumens,
+    )
+
+
+def _point_entries(n: int = 3) -> list[dict]:
+    return [
+        {
+            "sku": f"P{i}",
+            "model": f"P{i}",
+            "manufacturer": "TEST",
+            "kind": "point",
+            "power_w": 30.0,
+            "_photometry": _make_point_photometry(),
+        }
+        for i in range(n)
+    ]
+
+
+_ROOM_8x6 = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)]
+_PTS_3 = [{"x": 1.5, "y": 1.5, "z": 3.0}, {"x": 4.0, "y": 1.5, "z": 3.0}, {"x": 6.5, "y": 1.5, "z": 3.0}]
+
+
+def test_recommend_lamp_plans_empty_groups_no_drawing_luminaires() -> None:
+    res = recommend_lamp_plans(_ROOM_8x6, [], ceiling_h_m=3.0, library_entries=_point_entries())
+    assert res["ok"] is False
+    assert res["code"] == "no_drawing_luminaires"
+    assert res["plans"] == []
+
+
+def test_recommend_lamp_plans_empty_library_lamp_lib_missing() -> None:
+    group = [{"id": "g1", "kind": "point", "positions": _PTS_3}]
+    res = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=[])
+    assert res["ok"] is False
+    assert res["code"] == "lamp_lib_missing"
+    assert res["plans"] == []
+
+
+def test_recommend_lamp_plans_linear_group_with_point_only_library_incompatible() -> None:
+    group = [{"id": "g2", "kind": "linear", "symbol": "RECT", "positions": _PTS_3}]
+    res = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=_point_entries())
+    assert res["ok"] is False
+    assert res["code"] == "no_compatible_model"
+
+
+def test_recommend_lamp_plans_top_k_bounds() -> None:
+    group = [{"id": "g1", "kind": "point", "positions": _PTS_3}]
+    entries = _point_entries(3)
+
+    res1 = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=entries, top_k=1)
+    assert res1["ok"] is True
+    assert len(res1["plans"]) == 1
+
+    # top_k 大于候选数：不报错，返回全部候选（3 个组合）
+    res_big = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=entries, top_k=99)
+    assert res_big["ok"] is True
+    assert len(res_big["plans"]) == res_big["evaluated_combinations"]
+    assert len(res_big["plans"]) >= 1
+
+
+def test_recommend_lamp_plans_deterministic_across_calls() -> None:
+    group = [{"id": "g1", "kind": "point", "positions": _PTS_3}]
+    entries = _point_entries(3)
+    first = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=entries, top_k=3)
+    second = recommend_lamp_plans(_ROOM_8x6, group, ceiling_h_m=3.0, library_entries=entries, top_k=3)
+    assert first["ok"] is True and second["ok"] is True
+    assert first["plans"][0]["skus"] == second["plans"][0]["skus"]
+    assert first["plans"][0]["assignments"] == second["plans"][0]["assignments"]
+
+
+def test_recommend_lamp_plans_assignment_counts_sum_to_positions() -> None:
+    pts_a = _PTS_3
+    pts_b = [{"x": 2.0, "y": 4.0, "z": 3.0}, {"x": 5.0, "y": 4.0, "z": 3.0}]
+    groups = [
+        {"id": "gA", "kind": "point", "positions": pts_a},
+        {"id": "gB", "kind": "point", "positions": pts_b},
+    ]
+    total_positions = len(pts_a) + len(pts_b)
+    res = recommend_lamp_plans(_ROOM_8x6, groups, ceiling_h_m=3.0, library_entries=_point_entries(2), top_k=2)
+    assert res["ok"] is True
+    plan = res["plans"][0]
+    group_count_sum = sum(g["count"] for g in plan["groups"])
+    assert group_count_sum == plan["total_count"] == total_positions
+    # 每个分到 sku 的分组都对应 assignments 的一条记录
+    assigned_gids = {g["id"] for g in plan["groups"] if g["id"]}
+    assert set(plan["assignments"].keys()) == assigned_gids
+    assert len(plan["assignments"]) == len(assigned_gids)
+
