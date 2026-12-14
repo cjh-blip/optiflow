@@ -6,7 +6,7 @@
 - 平台角色：工具集（对外暴露能力），编排交给 AI agent；平台另置统一入口
 - 计划文档：`plans/20260910_光学软件统一平台骨架_计划.md`（计划库）
 
-> **版本口径**：当前正式发布为 **光枢 v1.0.0**（2026-12-14，与 [optiflow-app v1.0.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v1.0.0) 同步 Release，`dialux-compiler` 维持 `v0.11.0`，详见 [CHANGELOG.md](CHANGELOG.md)）。
+> **版本口径**：当前正式发布为 **光枢 v1.0.0**（2026-12-14，与 [optiflow-app v1.0.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v1.0.0) 同步 Release，`dialux-compiler` 维持 `v0.11.0`，详见 [CHANGELOG.md](CHANGELOG.md)）；开发分支 `feat/v0.7-line-compose` 已本地渐进推进至 **v1.7.0**（元认知照明设计智能体离线闭环，未合 `main` / 未发 Release / 未标 `v2.0.0`）。
 
 ## 架构一句话
 
@@ -80,6 +80,13 @@ src/optiflow/
   purpose_infer.py     图纸空间与模糊家具语义用途辅助识别（Phase 7）
   intent_actions.py    白名单受控对话式改参 + diff 预览（Phase 7）
   gb_rag.py            GB/T 50034-2024 核验条文检索与 PDF 页码溯源（Phase 7）
+  assumptions.py       三态输入假设审计与物理/标定边界声明（v1.1.0）
+  sensitivity.py       4 维 What-If 敏感性扫描与 LLM 数值防篡改校核（v1.1.0）
+  meta_strategy.py     4 套场景策略画像与 Tier 0/1 计算分层路由（v1.2.0）
+  physics_diagnoser.py 6 类物理归因诊断故障码（v1.3.0）
+  self_correct.py      MAX_ROUNDS=3 有界自纠偏状态机与 L2 人工跃迁（v1.4.0）
+  lessons_memory.py    跨项目经验账本，仅作软提示（v1.5.0）
+  illuminance_calibration.py  Oracle 校准两档误差带（v1.7.0，未满 20 房保持未标定）
   shell.py             极简壳的页面加载器
   web/index.html       单页「说目标 → 出结果」（自包含，不引 CDN）
   workbench/           通用自动化工作台（Task / Trigger / Flow / Dispatcher / Config）
@@ -243,7 +250,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 
 1. **干净 clone 会少跑 2 条测试**：`test_exporter_stf.py` 有两条 `skipif` 依赖 `build/` 产物
    （`room_layout.json` / `test_room_1.stf`），而 `build/` 在 `.gitignore` 里。是 skip，不是失败。
-   实测：本机全量 `838 passed, 10 skipped`（2026-12-14，80.50 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
+   实测：本机全量 `849 passed, 10 skipped`（2026-12-14，81.65 秒）；跳过项都是缺外部产物的用例，干净 clone 会跳更多。
 2. **`.gitattributes` 强制 `*.stf` 保持 LF**：本机 `core.autocrlf=true`，CRLF 会让按字节比对的
    判卷基准在干净 clone 里假红（实测 2506B vs 2384B），已加防护并复测通过。
 3. **双 pythonpath 将长期保留**：`pyproject.toml` 同时挂 `"src"` 与 `"."`。被搬测试的
@@ -290,6 +297,7 @@ STF 的判卷标准是**迁移等价性**，参照物在本仓冻结：
 | 真机链动作契约 | ✅ 前置条件四节定案（空项目导入 / 另存不覆盖 / UGR 真灯 / 家具口径 `furniture.from_ir` 单源，2026-10-28） |
 | Phase 6 离线光度与校准脚手架 | ✅ `IesDistribution` / A1 直接照度评估 / DALI 调光 / SVG 看板 / Top-K 快选 / `calibrate_oracle.py` 已落地；因历史实测仅 1 种独立房型（`< 20`），标定状态严格保持 `uncalibrated_relative_ranking_only` |
 | Phase 7 受控大模型与 RAG | ✅ `llm_client` / `purpose_infer` / `intent_actions` / `gb_rag`（`v1.0.0`，无模型配置时 100% 离线确定性自足） |
+| v1.1.0–v1.7.0 元认知设计智能体（离线闭环） | ✅ `assumptions` / `sensitivity` / `meta_strategy` / `physics_diagnoser` / `self_correct` / `lessons_memory` + `build_calibration_band()` 已在开发分支落地；因沙箱跨桌面隔离与 `< 20` 独立房型实测，维持 `uncalibrated_relative_ranking_only`（未标 `v2.0.0`） |
 | P3 Creo 适配器 | ⛔ 需装机（本机未装 Creo/PTC） |
 | P4 Zemax 适配器（ZPL 降级路） | ⛔ 需装机（本机未装 Zemax） |
 
