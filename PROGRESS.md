@@ -1097,3 +1097,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 新增 `src/optiflow/lessons_memory.py`、`tests/test_v150_lessons_memory.py`，壳侧接入 `GET/POST /api/meta/lessons`（+ `dispatch_delete`）与 `tests/test_v150_lessons_api_and_privacy.py`。
 - 验证完整 CRUD、标签匹配、`advisory_only=True` 软提示约束及打包黑名单零用户记忆泄漏断言。
 
+### v1.6.0 —— 三大黄金决策门 UI 与 `/api/meta/gate_decide` ✅
+- 壳侧接入 `GET /api/meta/gates`、`POST /api/meta/gate_decide`（Gate 3 缺 DIALux 实测硬拒绝 `compliance_verified`）与 `#meta-drawer` 4 页签 UI；
+- `build_ui.py --check ok`、Edge headless 三档视口亮/暗双主题零溢出零遮挡、旧 `run_id` 兼容与现役服务端模块全员 `<= 800` 行通过。
+
