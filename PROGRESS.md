@@ -1085,3 +1085,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 新增 `src/optiflow/meta_strategy.py`、`tests/test_v120_meta_strategy.py`，壳侧接入 `POST /api/meta/strategy` 与 `tests/test_v120_strategy_api.py`。
 - 验证 4 套策略画像（`precision_functional`/`general_office`/`accent_commercial`/`energy_strict`）对同一 208 房间产出差异化 Pareto 推荐；Tier 0 `< 2 ms`、Tier 1 快速产出非支配前沿。
 
+### v1.3.0 —— 物理归因诊断器（6 类确定性故障码）✅
+- 新增 `src/optiflow/physics_diagnoser.py`、`tests/test_v130_physics_diagnoser.py`，壳侧接入 `POST /api/meta/diagnose` 与 `tests/test_v130_diagnose_api.py`。
+- 6 类不良布灯夹具（欠照、过照超 LPD、S/Hm 过大、C0 朝向错向、高仰角眩光、实测漂移）6/6 精准命中。
+

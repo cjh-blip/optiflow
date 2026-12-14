@@ -3,6 +3,15 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.3.0 — 2026-12-14
+
+与 `optiflow-app v1.3.0` 同批落地元认知 M3a 确定性物理归因诊断器（`optiflow.physics_diagnoser`）。
+
+### 主要变化
+
+- **6 类确定性物理故障码**：`under_illuminated_global`、`over_illuminated_lpd_fail`、`low_uniformity_sh_ratio`（含 S/Hm 与暗点坐标）、`low_uniformity_orientation`（非对称配光旋转 90° 快试对比 `U₀`）、`ugr_risk_high_angle`（45°–85°/65°–85° 高仰角光强占比）与 `sim_vs_predicted_drift`（DIALux 实测漂移）。
+- **验证**：6 类典型不良布灯夹具单测 6/6 精准命中。
+
 ## v1.2.0 — 2026-12-14
 
 与 `optiflow-app v1.2.0` 同批落地元认知 M2 元策略调度器（`optiflow.meta_strategy`）：4 套场景策略画像 + Tier 0（流明法 `< 2 ms`）→ Tier 1（IES + DALI Pareto 非支配前沿）→ Tier 2（DIALux 终审就绪门）算力分层路由。
