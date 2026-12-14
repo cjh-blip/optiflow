@@ -3,6 +3,9 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.9.0 — 2026-12-14
+- 配合 `optiflow-app v1.9.0` 完成纯前端零依赖 Canvas 2.5D/3D 空间轴测预览（`GET /api/meta/scene3d` 消费 `OptiFlow` `evaluate_ies_field` 热力网格与 `tilt_deg` 参数，平台内核无额外变更）。
+
 ## v1.8.0 — 2026-12-14
 - **跨角色多品牌混配 + 倾角 Tilt / DALI 联合优化（`algo/uniformity.py`、`algo/photometry_eval.py`、`algo/tilt_role_opt.py`、`meta_strategy.py`、`self_correct.py`）**：
   - `PhotoFixture` 与三维光度引擎向后兼容支持 `tilt_deg`（默认 `0.0`）与 `role`（`general`/`main`/`task_fill`/`wall_wash`），纯 stdlib + NumPy 向量化实现倾角光强与垂直墙面照度预估；

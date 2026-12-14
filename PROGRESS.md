@@ -1115,3 +1115,7 @@ UGR 观察点：CP1 计算点 1 (RUG) 16.2（最不利 240°，目标 ≤ 19，�
 - 壳侧同步 `optiflow_repo` 并接线 `core_photometry.py`、`app_tune.py`、`app_meta.py`（`POST /api/lamps/tune`、`POST /api/meta/strategy`）；
 - 新增单测 `test_v180_tilt_and_role_mix.py` 与 `test_v180_tilt_strategy_api.py`，反向验证 `tilt_deg=0` vs `25` 照度分布显著偏移（>100 lx、重心偏移 >0.35 m），且跨角色 3 品牌混配 + 联合优化在 U₀、节能（28.9%）与垂直照度比上全面超越单型号满功率。
 
+### v1.9.0 —— 纯前端零依赖 2.5D/3D 空间轴测预览 ✅
+- 壳侧 `app_meta.py`（711 行 `<= 800`）+ `app_routes_ext.py` 新增 `GET /api/meta/scene3d`；`standalone/ui_src/` 新增纯原生 Canvas 等轴测投影器（分区吊顶挂高 Z、门窗、家具、灯具倾斜光锥与热力网格联动，零 Three.js / CDN）；
+- `build_ui.py --check ok`、静态断言零外部库/CDN、Edge headless 三档视口 × 亮/暗双主题零溢出零遮挡、`test_three_viewport_layout_baseline` 首屏 `±1 px` 全绿。
+
