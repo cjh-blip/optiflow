@@ -3,6 +3,16 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v0.12.0 — 2026-12-14
+
+与 `optiflow-app v0.12.0` 同批发布，新增在线灯具网关（`lampgate` P0）及同色标等照度看板支持。
+
+### 主要变化
+
+- **在线灯具网关 P0（`optiflow.lampgate`）**：落地 `LocalAdapter`、`IesLibraryAdapter`（含 `ieslibrary.com` TYPO3 `cHash` HTML 中转页两跳取件与 `Referer` 校验）与 `ExaWebAdapter` P1 hook；内置域名白名单、单次批取上限（3 件 / 10 MB）、LM-63 魔术头校验与包外内容寻址缓存；`kind=point` 筛选兼容 `panel` 与 `downlight`。
+- **同色标等照度对比支持（`optiflow.viz`）**：`render_isolux_svg` 新增可选固定色标参数 `vmin` / `vmax`，供 DALI 调光前后在同一亮度刻度下直观对比色彩变化。
+- **测试基线**：全量 `pytest -q` 实测 `812 passed, 10 skipped`（2026-12-14）。
+
 ## v0.11.0 — 2026-12-14
 
 与 `optiflow-app v0.11.0`、`dialux-compiler v0.11.0` 同批完成两轮真机闭环验收，并补齐离线光度评估、断点续跑与容器快检能力。
