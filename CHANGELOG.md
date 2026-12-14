@@ -3,9 +3,17 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
-## 未发布（`feat/v0.7-line-compose` 分支演进）
+## v0.11.0 — 2026-12-14
 
-- 文档与配图对齐：首屏配图替换为五段链数据流图与真实核对图（生成脚本 `docs/make_diagrams.py` 入库）；测试基线更新为 2026-12-09 实跑 `762 passed / 10 skipped`。
+与 `optiflow-app v0.11.0`、`dialux-compiler v0.11.0` 同批完成两轮真机闭环验收，并补齐离线光度评估、断点续跑与容器快检能力。
+
+### 主要变化
+
+- **多工作面与计算点报告抽取（Task 1.2）**：支持真机 4 行计算点（`CP1~CP4`，无 `u0`）与多页多工作面（15/15 桌面）去重回读。
+- **评价计划、容器快检与室内语境（Task 2.1 / 2.2 / 2.4）**：新增 `eval_plan`（`evaluation_mode` 路由 + UGR 坐席观察点 + 全室标准网格）、纯标准库 `.evo` STEP 容器毫秒级快检 `evo_container`，以及 `interior_context` 合并与 STF 分区挂高/反射比导出。
+- **五步断点续跑与进程安全（Task 3.1 / 3.2）**：新增基于磁盘产物与 `.evo` 硬证据的 `resume` 幂等恢复引擎、损坏 PDF 异常捕获，以及 `.server.lock` 防双实例互杀与 `.evo` Z 坐标只读实证单测。
+- **离线光度评估、DALI 调光与矢量看板（Task 6.1 / 6.1B / 6.3）**：新增纯 NumPy `IesDistribution` / `photometry_eval`、`dimming` 线性调光求解器（`E = A w`）与 `viz.py` 纯 SVG 看板/多方案对比生成。
+- **文档与测试基线**：`cross_parser_parity.py` 4/4 一致；全量 `pytest -q` 实测 `795 passed / 10 skipped`（2026-12-14）。
 
 ## v0.6.6 — 2026-12-09
 
