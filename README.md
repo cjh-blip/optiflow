@@ -6,7 +6,7 @@
 - 平台角色：工具集（对外暴露能力），编排交给 AI agent；平台另置统一入口
 - 计划文档：`plans/20260910_光学软件统一平台骨架_计划.md`（计划库）
 
-> **版本口径**：当前正式发布为 **光枢 v0.11.0**（2026-12-14，与 [optiflow-app v0.11.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v0.11.0)、`dialux-compiler v0.11.0` 三仓同步 Release，详见 [CHANGELOG.md](CHANGELOG.md)）。
+> **版本口径**：当前正式发布为 **光枢 v1.0.0**（2026-12-14，与 [optiflow-app v1.0.0](https://github.com/cjh-blip/optiflow-app/releases/tag/v1.0.0) 同步 Release，`dialux-compiler` 维持 `v0.11.0`，详见 [CHANGELOG.md](CHANGELOG.md)）。
 
 ## 架构一句话
 
@@ -69,15 +69,28 @@ src/optiflow/
   report_assembler.py 结果包 → 照明设计报告（Markdown 7 块 ＋ DOCX 导出；数值只从结果包取）
   api.py         HTTP 接口（stdlib http.server，零新增依赖）
   mcp.py         MCP server（stdio + tools 子集）
-  geometry.py    共享几何原语（射线法 / 鞋带面积）—— 算法层与适配器共用
-  shell.py       极简壳的页面加载器
-  web/index.html 单页「说目标 → 出结果」（自包含，不引 CDN）
-  workbench/     通用自动化工作台（Task / Trigger / Flow / Dispatcher / Config）
-  algo/          算法层（P2）：先算后验的「算」那一半，纯 Python，无需任何软件在场
-    lumen.py       光通量法：房间指数 / 利用系数 / 灯具数量 / 平均照度
-    layout.py      布灯排布：居中网格 + 距高比约束 + 边缘间距因子
-    uniformity.py  逐点法：均匀度 U0 / U1（光通量法算不出来的那个指标）
-    engine.py      串起来：TaskSpec → 方案 + 合规判定 + 诚实性说明
+  geometry.py          共享几何原语（射线法 / 鞋带面积）—— 算法层与适配器共用
+  eval_plan.py         计算面 / 计算点 / UGR 观察点 / 全室规则网格规划
+  interior_context.py  室内门窗 / 分区吊顶 / 表面反射比语义合并
+  furniture_catalog.py 外置 494 件 DIALux 家具库匹配器
+  lampgate.py          在线灯具网关（Local / ieslibrary 两跳取件 + 缓存）
+  resume.py            基于磁盘产物与 .evo 容器的五步断点续跑
+  viz.py               Marching Squares 等照度图 / UGR 棒棒糖图 / C0 图 / 方案对比
+  llm_client.py        OpenAI 兼容网关客户端（回环绕代理，无模型离线降级）
+  purpose_infer.py     图纸空间与模糊家具语义用途辅助识别（Phase 7）
+  intent_actions.py    白名单受控对话式改参 + diff 预览（Phase 7）
+  gb_rag.py            GB/T 50034-2024 核验条文检索与 PDF 页码溯源（Phase 7）
+  illuminance_calibration.py  Oracle 校准脚本与未标定边界记录
+  shell.py             极简壳的页面加载器
+  web/index.html       单页「说目标 → 出结果」（自包含，不引 CDN）
+  workbench/           通用自动化工作台（Task / Trigger / Flow / Dispatcher / Config）
+  algo/                算法层（P2 / Phase 6）：先算后验的「算」那一半，纯 Python/NumPy
+    lumen.py           光通量法：房间指数 / 利用系数 / 灯具数量 / 平均照度
+    layout.py          布灯排布：居中网格 + 距高比约束 + 边缘间距因子
+    uniformity.py      逐点法与 LM-63 IesDistribution：均匀度 U0 / U1
+    photometry_eval.py A1 进程内 IES 评估、响应矩阵与 Top-K 快速选灯
+    dimming.py         DALI 调光线性求解（PGD + BB + 节能/舒适加权）
+    engine.py          串起来：TaskSpec → 方案 + 合规判定 + 诚实性说明
   adapters/
     fake.py             假适配器（P0 端到端用）
     lumen.py            LumenPlannerAdapter（P2，算法层接进平台契约）
