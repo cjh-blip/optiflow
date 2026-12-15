@@ -20,6 +20,8 @@ import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ._m3d_geom import compute_placement_pos, get_m3d_geom, wall_facing_rotation_z
+
 __all__ = [
     "CATALOG_FILENAME",
     "BUILTIN_CATALOG_SHA256",
@@ -274,10 +276,17 @@ def _fallback_ui_identity(category: str, subcategory: str, file_name: str, name_
 
 
 def _indoor_item(row: Dict[str, Any], dx: float, dy: float, dz: float, ui_cat: str, ui_name: str) -> Dict[str, Any]:
+    geom = get_m3d_geom(row["category"], row["subcategory"], row["file"])
+    if geom is not None:
+        dx, dy, dz = geom[0], geom[1], geom[2]
+        pivot_fx, pivot_fy, min_z_m = geom[3], geom[4], geom[5]
+    else:
+        pivot_fx, pivot_fy, min_z_m = 0.0, 0.0, 0.0
     return {
         "category": row["category"], "subcategory": row["subcategory"], "file": row["file"],
         "name_main": row["name_main"], "ui_category": ui_cat, "ui_name": ui_name,
         "dim_x_m": dx, "dim_y_m": dy, "dim_z_m": dz, "long_m": max(dx, dy), "short_m": min(dx, dy),
+        "pivot_fx": pivot_fx, "pivot_fy": pivot_fy, "min_z_m": min_z_m,
     }
 
 
@@ -423,7 +432,7 @@ def _infer_category(
     hint = " ".join(str(item.get(k) or "") for k in ("kind", "name", "id", "source_layer", "source_entity")).lower()
     reason = str(exclude_reason or "").lower()
 
-    if any(w in hint for w in ("whiteboard", "白板", "board")) or "白板" in reason:
+    if any(w in hint for w in ("whiteboard", "白板", "board")) or ("白板" in reason and short_side <= 0.25):
         return "whiteboard"
     if short_side <= 0.15 and long_side >= 0.80:
         return "whiteboard"
@@ -534,6 +543,7 @@ def match_furniture_item(
     exclude_reason: Optional[str] = None,
     model_3ds_path: Optional[str | Path] = None,
     max_tier_b_score: float = TIER_B_MAX_SCORE,
+    room_polygon: Optional[List[List[float]]] = None,
 ) -> Dict[str, Any]:
     """按类别先验 + 旋转无关包围盒最近邻，匹配家具库条目并生成三档落位计划（B → A → Cuboid）。"""
     x0, y0, x1, y1 = _bbox_from_item(item)
@@ -601,13 +611,32 @@ def match_furniture_item(
     fallback_chain.append(TIER_CUBOID)
 
     tier = fallback_chain[0]
+    has_explicit_rot = any(item.get(k) is not None for k in ("rotation_z_deg", "rotation_deg", "angle_deg"))
     rot_z, target_dims = _compute_rotation_and_dims(item, w, length, height_m, best if tier == TIER_B else None)
+    if (
+        tier == TIER_B
+        and best is not None
+        and not has_explicit_rot
+        and category == "cabinet"
+        and best.get("subcategory") in ("Regale", "Schraenke")
+        and room_polygon
+    ):
+        rot_z = wall_facing_rotation_z(x0, y0, x1, y1, room_polygon, rot_z)
+        mod180 = rot_z % 180.0
+        target_dims = (
+            [round(length, 3), round(w, 3), height_m]
+            if 45.0 <= mod180 <= 135.0
+            else [round(w, 3), round(length, 3), height_m]
+        )
     try:
         raw_z = item.get("base_z_m") if item.get("base_z_m") is not None else (item.get("base_z") or 0.0)
         base_z = float(raw_z)
     except (TypeError, ValueError):
         base_z = 0.0
     center_m = [round((x0 + x1) / 2.0, 4), round((y0 + y1) / 2.0, 4), round(base_z, 4)]
+    pivot_fx = float(best.get("pivot_fx", 0.0)) if (tier == TIER_B and best is not None) else 0.0
+    pivot_fy = float(best.get("pivot_fy", 0.0)) if (tier == TIER_B and best is not None) else 0.0
+    placement_pos_m = compute_placement_pos(center_m, rot_z, target_dims, pivot_fx, pivot_fy)
 
     if tier == TIER_B and catalog_entry is not None:
         tier_reason = f"命中内置库 {catalog_entry['ui_category']}/{catalog_entry['ui_name']}"
@@ -632,6 +661,8 @@ def match_furniture_item(
         "tier": tier, "placement_mode": _TIER_TO_MODE[tier],
         "fallback_chain": fallback_chain, "catalog_entry": catalog_entry,
         "model_3ds_path": resolved_3ds, "center_m": center_m,
+        "placement_pos_m": placement_pos_m,
+        "pivot_frac_xy": [round(pivot_fx, 4), round(pivot_fy, 4)],
         "rotation_z_deg": rot_z, "target_dims_m": target_dims, "tier_reason": tier_reason,
     }
 
@@ -692,6 +723,7 @@ def plan_furniture_from_ir(
     catalog = load_furniture_catalog(catalog_path)
     main_id, spaces, raw_items = _collect_ir_furniture(ir)
     excl_set, non_desk = _scoped_excludes(spaces)
+    poly_by_room = {str(sp.get("id") or ""): sp.get("polygon") for sp in spaces if sp.get("polygon")}
 
     matched: List[Dict[str, Any]] = []
     by_cat: Dict[str, int] = {}
@@ -706,8 +738,10 @@ def plan_furniture_from_ir(
         m3ds = _resolve_model_3ds_path(
             raw, category=inferred_cat, model_dir=model_dir, model_map=model_map, short_id=short or ""
         )
+        room_poly = poly_by_room.get(str(raw.get("room_id") or main_id))
         rec = match_furniture_item(
-            raw, catalog, exclude_reason=reason, model_3ds_path=m3ds, max_tier_b_score=max_tier_b_score
+            raw, catalog, exclude_reason=reason, model_3ds_path=m3ds,
+            max_tier_b_score=max_tier_b_score, room_polygon=room_poly,
         )
         if not rec["room_id"]:
             rec["room_id"] = main_id

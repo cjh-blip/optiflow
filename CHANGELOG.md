@@ -3,6 +3,13 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.12.1 — 2026-12-15
+- **修复 3D 家具坐标偏移、四向靠墙朝向、ACIS 变换尺寸与 `039` 桌子误判（`src/optiflow/_m3d_geom.py`、`src/optiflow/furniture_catalog.py`、`tests/test_furniture_catalog_3tier.py`）**：
+  - 提取 171 条室内 `.m3d` 经 ACIS `transform` 后的真实局部尺寸与质心相对局部原点偏移表（`_m3d_geom.py`），修正 `Tisch_P4+P1.m3d` 等 3 款 Graphis 桌因未应用 ACIS 90° 旋转导致的 X/Y 互换与朝向反差；
+  - 新增质心偏移补偿坐标 `placement_pos_m`（与 `pivot_frac_xy`），解决 93/171 款非居中 `.m3d`（含全部 35 款 `Regale`/`Schraenke` 柜架与 `Tisch_P4+P1`）直接传 `center_m` 导致的半身穿墙/移位；
+  - 新增 `wall_facing_rotation_z()` 依据房间轮廓最近墙体判定单面柜 `0°/90°/180°/270°` 朝向房间内侧；
+  - `_infer_category()` 为旧短号 `039` 白板兜底增加 `short_side <= 0.25` 约束，避免 `1.40 × 0.75 m` 办公桌被误分类为白板。
+
 ## v1.12.0 — 2026-12-15
 - **3D 家具 494 条内置库与 `3tier-v1` 三档落位规划（`src/optiflow/furniture_catalog.py`、`tests/test_furniture_catalog_3tier.py`）**：
   - 内嵌 `DIALux家具库清单_20261007.csv` 全量 494 条实测包围盒与 DIALux evo 14.0 对象目录精确 `(ui_category, ui_name)`（494/494，SHA-256 `bb13bd4c280d655f31973b3ebdbd81c64907460a9b73b1023f162a6c997cba1e`），未指定外置路径且磁盘无 CSV 时自动回落 `catalog_source="builtin"`（打包版离线可用），显式缺失路径仍诚实回落 `geometry_heuristic`；

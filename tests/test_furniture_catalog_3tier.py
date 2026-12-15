@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
 
 import pytest
@@ -261,3 +262,79 @@ def test_cuboid_fallback_and_mixed_tier_plan_from_ir(
     by_id_m = {it["id"]: it for it in plan_missing["items"]}
     assert by_id_m["DESK_1"]["tier"] == TIER_A
     assert by_id_m["DESK_1"]["fallback_chain"] == [TIER_A, TIER_CUBOID]
+
+
+def _reconstruct_world_bbox(rec: dict) -> list[float]:
+    px, py, _ = rec["placement_pos_m"]
+    sx, sy, _ = rec["target_dims_m"]
+    fx, fy = rec["pivot_frac_xy"]
+    rad = math.radians(rec["rotation_z_deg"])
+    c, s = math.cos(rad), math.sin(rad)
+    xs, ys = [], []
+    for lx in ((fx - 0.5) * sx, (fx + 0.5) * sx):
+        for ly in ((fy - 0.5) * sy, (fy + 0.5) * sy):
+            xs.append(px + lx * c - ly * s)
+            ys.append(py + lx * s + ly * c)
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def test_acis_transform_pivot_compensation_4way_cabinet_and_whiteboard_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证 .m3d ACIS 变换尺寸、偏心模型 placement_pos_m 质心对齐、四向柜朝向及 039 桌子防误判。"""
+    monkeypatch.setattr(fc, "resolve_catalog_path", lambda explicit=None: None)
+    room_poly = [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]]
+    ir = {
+        "storeys": [
+            {
+                "level": 1,
+                "spaces": [
+                    {
+                        "id": "R208",
+                        "name": "主室",
+                        "polygon": room_poly,
+                        "furniture": [
+                            {"id": "LINEARC_001_E4", "room_id": "R208", "bbox": [11.55, 4.0, 12.0, 5.0]},  # 东墙柜
+                            {"id": "LINEARC_006_E6", "room_id": "R208", "bbox": [8.0, 7.55, 9.0, 8.0]},   # 北墙柜
+                            {"id": "LINEARC_012_E5", "room_id": "R208", "bbox": [0.0, 4.0, 0.45, 5.0]},   # 西墙柜
+                            {"id": "CAB_SOUTH", "room_id": "R208", "bbox": [4.0, 0.0, 5.0, 0.45]},        # 南墙柜
+                            {"id": "LINEARC_022_E6", "room_id": "R208", "bbox": [3.9, 4.65, 9.2, 6.95]},  # 桌子P4+P1
+                            {"id": "DESK_CENTERED", "room_id": "R208", "bbox": [3.44, 1.85, 4.84, 2.6]},
+                            {"id": "LINEARC_039_E4_400A", "room_id": "R208", "bbox": [3.44, 1.85, 4.84, 2.6]},
+                            {"id": "LINEARC_045_WB", "room_id": "R208", "bbox": [11.5, 0.91, 11.57, 2.79]},
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    plan = plan_furniture_from_ir(ir)
+    by_id = {it["id"]: it for it in plan["items"]}
+
+    # 1) Tisch_P4+P1 ACIS 变换后局部尺寸 (1.6, 3.6, 0.75) -> 横向会议桌需转 90° 且局部 X/Y 互换为 [2.3, 5.3, 0.75]
+    big = by_id["LINEARC_022_E6"]
+    assert big["catalog_entry"]["ui_name"] == "桌子P4+P1"
+    assert big["catalog_dims_m"][:2] == [1.6, 3.6]
+    assert big["rotation_z_deg"] == 90.0
+    assert big["target_dims_m"] == [2.3, 5.3, 0.75]
+    assert big["placement_pos_m"] == [9.2, 4.65, 0.0]
+
+    # 2) 四向靠墙柜：北=0° / 西=90° / 南=180° / 东=270°，且 placement_pos_m 复原世界包围盒误差 < 1mm
+    assert by_id["LINEARC_006_E6"]["rotation_z_deg"] == 0.0
+    assert by_id["LINEARC_012_E5"]["rotation_z_deg"] == 90.0
+    assert by_id["CAB_SOUTH"]["rotation_z_deg"] == 180.0
+    assert by_id["LINEARC_001_E4"]["rotation_z_deg"] == 270.0
+    for fid in ("LINEARC_001_E4", "LINEARC_006_E6", "LINEARC_012_E5", "CAB_SOUTH", "LINEARC_022_E6"):
+        rec = by_id[fid]
+        rb = _reconstruct_world_bbox(rec)
+        assert max(abs(a - b) for a, b in zip(rb, rec["bbox"])) < 1e-3, fid
+
+    # 3) 质心居中桌（140x80_delta）placement_pos_m == center_m
+    desk = by_id["DESK_CENTERED"]
+    assert desk["placement_pos_m"] == desk["center_m"]
+
+    # 4) 短号 039 若是 1.4x0.75 书桌，不得被旧 NON_DESK_LINEARC 误判为白板
+    desk039 = by_id["LINEARC_039_E4_400A"]
+    assert desk039["category"] == "table"
+    assert desk039["tier"] == TIER_B
+    assert by_id["LINEARC_045_WB"]["category"] == "whiteboard"
