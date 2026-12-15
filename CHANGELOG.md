@@ -3,6 +3,11 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.12.0 — 2026-12-15
+- **3D 家具 494 条内置库与 `3tier-v1` 三档落位规划（`src/optiflow/furniture_catalog.py`、`tests/test_furniture_catalog_3tier.py`）**：
+  - 内嵌 `DIALux家具库清单_20261007.csv` 全量 494 条实测包围盒与 DIALux evo 14.0 对象目录精确 `(ui_category, ui_name)`（494/494，SHA-256 `bb13bd4c280d655f31973b3ebdbd81c64907460a9b73b1023f162a6c997cba1e`），未指定外置路径且磁盘无 CSV 时自动回落 `catalog_source="builtin"`（打包版离线可用），显式缺失路径仍诚实回落 `geometry_heuristic`；
+  - `match_furniture_item()` 与 `plan_furniture_from_ir()` 向后兼容输出 `schema_version="3tier-v1"` 三档方案（B 内置库优先 → A `.3ds` 导入兜底 → Cuboid 兜底），新增顶层 `by_tier` 与逐件 `tier`/`placement_mode`/`fallback_chain`/`catalog_entry`/`model_3ds_path`/`center_m`/`rotation_z_deg`/`target_dims_m`/`tier_reason`；补齐 5 项三档回归单测（`861 passed, 10 skipped`）。
+
 ## v1.11.0 — 2026-12-15
 - **`.evo` 原型盏数与可读名解析（`src/optiflow/adapters/dialux/evo_container.py`）**：通过 `RelDefinesByPrototype` 解析每个 `LuminairePrototype` 关联的 `element_count`、可读 `display_name` 与换型用 `source_key`（区分 `Placeholder` 与 `RealProduct`），为已有 `.evo` 原地换型提供准确原型对照依据；补齐 `tests/test_evo_container.py` 单测与真实 `.evo` 对账。
 
