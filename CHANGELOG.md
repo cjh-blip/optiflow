@@ -3,6 +3,9 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.11.0 — 2026-12-15
+- **`.evo` 原型盏数与可读名解析（`src/optiflow/adapters/dialux/evo_container.py`）**：通过 `RelDefinesByPrototype` 解析每个 `LuminairePrototype` 关联的 `element_count`、可读 `display_name` 与换型用 `source_key`（区分 `Placeholder` 与 `RealProduct`），为已有 `.evo` 原地换型提供准确原型对照依据；补齐 `tests/test_evo_container.py` 单测与真实 `.evo` 对账。
+
 ## v1.10.1 — 2026-12-15
 - **打包版 `win32gui` 缺失防护（`src/executor/uia/driver.py`）**：`cancel_file_dialogs()` 改用 `try/except ImportError` 降级跳过，与 `blocking_dialogs()` 口径一致，避免独立打包环境无 `pywin32` 时崩溃；增补 `tests/test_uia_driver_win32gui.py` 回归测试。
 

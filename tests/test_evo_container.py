@@ -62,10 +62,27 @@ def _make_synthetic_evo(
             f"#{text_id} = LanguageDependentTextContainer (((0, ((.ArticleNo., '100{idx}'), "
             f"(.ArticleName., 'Model-{idx}'), (.FileName., 'lamp_{idx}%2Eies')))));"
         )
+    elem_ids: list[int] = []
     for e_idx in range(1, elem_count + 1):
         eid = oid
         oid += 1
+        elem_ids.append(eid)
         lines.append(f"#{eid} = LuminaireElement ({e_idx}, 'e-{e_idx}', (0,0,0), #1, #2, #3);")
+    if proto_ids and elem_ids:
+        if len(proto_ids) == 1:
+            pairs = ", ".join(f"(#{eid}, #900)" for eid in elem_ids)
+            lines.append(f"#{oid} = RelDefinesByPrototype (1, 'rel-1', ({pairs}), #{proto_ids[0]});")
+            oid += 1
+        else:
+            split = len(elem_ids) // 2
+            groups = [elem_ids[:split], elem_ids[split:]]
+            for idx, grp in enumerate(groups, start=1):
+                if not grp:
+                    continue
+                pairs = ", ".join(f"(#{eid}, #{900 + idx})" for eid in grp)
+                pid_ref = proto_ids[min(idx - 1, len(proto_ids) - 1)]
+                lines.append(f"#{oid} = RelDefinesByPrototype ({idx}, 'rel-{idx}', ({pairs}), #{pid_ref});")
+                oid += 1
     for fp_idx in range(1, furniture_proto_count + 1):
         fpid = oid
         oid += 1
@@ -102,6 +119,10 @@ def test_synthetic_batch_replaced_container_and_stf_sha256(tmp_path: Path) -> No
     assert info["prototypes"][0]["brand"] == "OPPLE"
     assert info["prototypes"][0]["article_name"] == "Model-1"
     assert info["prototypes"][0]["file_name"] == "lamp_1.ies"
+    assert info["prototypes"][0]["element_count"] == 14
+    assert info["prototypes"][1]["element_count"] == 14
+    assert info["prototypes"][0]["display_name"] == "Model-1"
+    assert info["prototypes"][0]["source_key"] == "Model-1"
     assert info["results"]["has_results"] is True
     assert info["results"]["rsl_count"] == 1
     assert info["scenegraph"]["is_boost_archive"] is True
@@ -270,4 +291,28 @@ def test_empty_evo_without_space_or_furniture(tmp_path: Path) -> None:
     assert info["furniture_count"] == 0
     assert info["has_room"] is False
     assert info["has_furniture"] is False
+
+
+def test_prototype_element_counts_and_display_names_on_real_and_synthetic(tmp_path: Path) -> None:
+    """原型 element_count / display_name / source_key 对真实与合成 .evo 准确一致。"""
+    ph = _make_synthetic_evo(tmp_path / "ph_rel.evo", elem_count=10, proto_kinds=("Placeholder", "Placeholder"))
+    ph_info = inspect_evo_container(ph)
+    assert [p["element_count"] for p in ph_info["prototypes"]] == [5, 5]
+    assert ph_info["prototypes"][0]["display_name"] == "OPPLE（Model-1）"
+    assert ph_info["prototypes"][0]["source_key"] == "OPPLE"
+
+    cd_evo = _REAL_RUN_DIR / "room.evo"
+    if cd_evo.is_file():
+        cd = inspect_evo_container(cd_evo)
+        counts = sorted(p["element_count"] for p in cd["prototypes"])
+        assert counts == [12, 16]
+        assert sum(counts) == 28
+        for p in cd["prototypes"]:
+            assert p["display_name"]
+            assert p["source_key"]
+
+    if _PLACEHOLDER_EVO.is_file():
+        ph_real = inspect_evo_container(_PLACEHOLDER_EVO)
+        assert sorted(p["element_count"] for p in ph_real["prototypes"]) == [12, 16]
+        assert [p["source_key"] for p in ph_real["prototypes"]] == ["占位符 1", "占位符 2"]
 

@@ -41,6 +41,8 @@ _ADMIN_RE = re.compile(
 _PRODUCT_RE = re.compile(r"ProductData\s*\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*#(\d+)")
 _QUOTED_PAIR_RE = re.compile(r"\(\s*\.([A-Za-z0-9_]+)\.\s*,\s*'([^']*)'\s*\)")
 _CALC_NAME_RE = re.compile(r"^(?:CalculationGridSurface|CalculationPoint)\s*\(\s*\d+\s*,\s*'([^']*)'")
+_REL_PAIR_RE = re.compile(r"\(#\d+\s*,\s*#\d+\)")
+_REL_TAIL_RE = re.compile(r"#(\d+)\s*\)\s*;?\s*$")
 
 
 class QuantityMismatch(ValueError):
@@ -157,6 +159,7 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
         furniture_prototype_count = 0
         space_count = 0
         prototypes: List[Dict[str, Any]] = []
+        proto_elem_counts: Dict[int, int] = {}
         calc_surfaces: List[str] = []
         calc_points: List[str] = []
 
@@ -169,6 +172,12 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
                 luminaire_count += 1
             elif etype == "LuminairePrototype":
                 prototypes.append(_extract_prototype(oid, body, objs))
+            elif etype == "RelDefinesByPrototype":
+                tail_m = _REL_TAIL_RE.search(body)
+                if tail_m:
+                    pid = int(tail_m.group(1))
+                    pair_n = len(_REL_PAIR_RE.findall(body))
+                    proto_elem_counts[pid] = proto_elem_counts.get(pid, 0) + pair_n
             elif etype == "FurnitureElement":
                 furniture_count += 1
             elif etype == "FurniturePrototype":
@@ -181,6 +190,24 @@ def inspect_evo_container(evo_path: str | Path) -> Dict[str, Any]:
             elif etype == "CalculationPoint":
                 cm = _CALC_NAME_RE.match(body)
                 calc_points.append(cm.group(1) if cm else f"CalculationPoint#{oid}")
+
+        for idx, proto in enumerate(prototypes, start=1):
+            pid = int(proto["id"])
+            proto["element_count"] = int(proto_elem_counts.get(pid, 0))
+            stem = Path(proto["file_name"]).stem if proto.get("file_name") else ""
+            brand = str(proto.get("brand") or "").strip()
+            art_name = str(proto.get("article_name") or "").strip()
+            art_no = str(proto.get("article_no") or "").strip()
+            if proto.get("is_placeholder"):
+                disp = brand or art_name or f"占位符 {idx}"
+                if brand and art_name and art_name not in brand:
+                    disp = f"{brand}（{art_name}）"
+                proto["display_name"] = disp
+                proto["source_key"] = brand or art_name or f"占位符 {idx}"
+            else:
+                base_name = art_name or art_no or stem
+                proto["display_name"] = base_name or f"灯型 #{pid}"
+                proto["source_key"] = base_name or proto["display_name"]
 
         placeholder_count = sum(1 for p in prototypes if p.get("is_placeholder") is True)
         proto_count = len(prototypes)
