@@ -141,7 +141,11 @@ def cancel_file_dialogs(process_name: str = "DIALux_x64") -> int:
     """
     import time
 
-    import win32gui
+    try:
+        import win32gui
+    except ImportError:  # pragma: no cover - 打包版无 pywin32 时降级跳过
+        logger.warning("pywin32 不可用，跳过遗留文件对话框清理")
+        return 0
 
     n = 0
     for d in blocking_dialogs(process_name):

@@ -3,6 +3,9 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.10.1 — 2026-12-15
+- **打包版 `win32gui` 缺失防护（`src/executor/uia/driver.py`）**：`cancel_file_dialogs()` 改用 `try/except ImportError` 降级跳过，与 `blocking_dialogs()` 口径一致，避免独立打包环境无 `pywin32` 时崩溃；增补 `tests/test_uia_driver_win32gui.py` 回归测试。
+
 ## v1.10.0 — 2026-12-14
 - **对标压缩量化基准与真机前收口（`tests/test_v1100_compound_benchmark.py`）**：
   - 构造「过照超 LPD + 非对称 C0 错向 + 暗区 S/Hm 失衡」三故障复合场景与「倾角失调 + 过照超 LPD」复合场景，实测 `diagnose → self_correct` 均在 `<= 3` 轮、`< 500 ms` 内自动收敛（分别实测 `2` 轮 `28.9 ms` 与 `3` 轮 `~217 ms`），且不可达欠照对照组仍在 `<= 3` 轮止停并转 L2，绝不伪造收敛；
