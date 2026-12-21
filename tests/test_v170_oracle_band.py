@@ -30,7 +30,7 @@ def _make_ir_and_entry(w: float, d: float, split: str, scale: float = 1.0) -> di
             }
         ]
     }
-    fx = [PhotoFixture(x=l["x"], y=l["y"], height=2.25, distribution=Lambertian(flux=3600.0), power_w=32.0) for l in lums]
+    fx = [PhotoFixture(x=lum["x"], y=lum["y"], height=2.25, distribution=Lambertian(flux=3600.0), power_w=32.0) for lum in lums]
     pred = evaluate_ies_field([[0.0, 0.0], [w, 0.0], [w, d], [0.0, d]], fx, workplane_m=0.75, maintenance_factor=0.80)
     return {
         "room_id": f"R-{w:.1f}-{d:.1f}-{split}",

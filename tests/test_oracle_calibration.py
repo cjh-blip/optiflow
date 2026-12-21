@@ -53,13 +53,13 @@ def _oracle_entry(width: float, depth: float, split: str = "train", avg_scale: f
     sp = ir["storeys"][0]["spaces"][0]
     fixtures = [
         PhotoFixture(
-            x=l["x"],
-            y=l["y"],
-            height=l["z"] - 0.75,
+            x=lum["x"],
+            y=lum["y"],
+            height=lum["z"] - 0.75,
             distribution=Lambertian(flux=3600.0),
             power_w=32.0,
         )
-        for l in sp["luminaires"]
+        for lum in sp["luminaires"]
     ]
     truth = evaluate_ies_field(sp["polygon"], fixtures, workplane_m=0.75, maintenance_factor=0.80)
     return {

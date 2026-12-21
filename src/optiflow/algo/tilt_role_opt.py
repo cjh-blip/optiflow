@@ -24,14 +24,12 @@ from .photometry_eval import (
     _KIND_COMPAT,
     _load_library_or_entries,
     _norm_ring,
-    _segment_blocked_mask,
     _stats_for_values,
     build_response_matrix,
     sample_polygon_grid,
 )
 from .uniformity import (
     DEFAULT_MARGIN,
-    DEFAULT_SPACING,
     IesDistribution,
     Lambertian,
     PhotoFixture,

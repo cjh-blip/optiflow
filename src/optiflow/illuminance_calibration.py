@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 DIALux_ILLUMINANCE_CALIBRATION: Dict[str, Any] = {
     "case": "DIALux d90a5afe / 36 盏 OPPLE 面板灯",

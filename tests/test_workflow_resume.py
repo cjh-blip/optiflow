@@ -262,7 +262,8 @@ def test_resume_restores_lamps_ready_snapshot_on_dirty_calc_objects(tmp_path: Pa
 def test_resume_rejects_done_and_cancelled_and_guards_failed(tmp_path: Path) -> None:
     svc = build_default_service(output_root=tmp_path)
     wf = svc.workflow
-    noop = lambda s, c: {}
+    def noop(s, c):
+        return {}
 
     m_cancel = wf.create_run("p1", {"kind": "dxf", "path": "a.dxf"})
     wf.cancel(m_cancel.run_id, "主动取消")

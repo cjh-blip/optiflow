@@ -35,7 +35,6 @@ from .algo.photometry_eval import (
 )
 from .algo.tilt_role_opt import (
     assign_roles_and_mix_brands,
-    evaluate_vertical_wall_illuminance,
     optimize_tilt_and_dimming,
 )
 from .algo.uniformity import PhotoFixture

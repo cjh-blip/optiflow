@@ -11,7 +11,6 @@ import hashlib
 import json
 import urllib.error
 
-import pytest
 
 from optiflow.lampgate import (
     DEFAULT_ALLOWED_HOSTS,
