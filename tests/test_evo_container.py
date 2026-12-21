@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import zipfile
 from pathlib import Path
@@ -35,6 +34,9 @@ def _make_synthetic_evo(
     furniture_proto_count: int = 0,
     stf_bytes: bytes = b"[VERSION]\nSTF=1.0\n",
     with_rsl: bool = True,
+    proto_names: tuple[str, ...] | None = None,
+    proto_files: tuple[str, ...] | None = None,
+    element_counts: tuple[int, ...] | None = None,
 ) -> Path:
     lines = ["ISO-10303-21;", "HEADER;", "ENDSEC;", "DATA;"]
     oid = 1
@@ -60,7 +62,8 @@ def _make_synthetic_evo(
         lines.append(f"#{prod_id} = ProductData ('OPPLE', '', #{text_id}, $);")
         lines.append(
             f"#{text_id} = LanguageDependentTextContainer (((0, ((.ArticleNo., '100{idx}'), "
-            f"(.ArticleName., 'Model-{idx}'), (.FileName., 'lamp_{idx}%2Eies')))));"
+            f"(.ArticleName., '{(proto_names or ('Model-1', 'Model-2'))[min(idx - 1, len(proto_names or ('Model-1', 'Model-2')) - 1)]}'), "
+            f"(.FileName., '{(proto_files or ('lamp_1%2Eies', 'lamp_2%2Eies'))[min(idx - 1, len(proto_files or ('lamp_1%2Eies', 'lamp_2%2Eies')) - 1)]}')))));"
         )
     elem_ids: list[int] = []
     for e_idx in range(1, elem_count + 1):
@@ -74,8 +77,17 @@ def _make_synthetic_evo(
             lines.append(f"#{oid} = RelDefinesByPrototype (1, 'rel-1', ({pairs}), #{proto_ids[0]});")
             oid += 1
         else:
-            split = len(elem_ids) // 2
-            groups = [elem_ids[:split], elem_ids[split:]]
+            if element_counts:
+                groups = []
+                offset = 0
+                for wanted in element_counts:
+                    groups.append(elem_ids[offset:offset + wanted])
+                    offset += wanted
+                if offset < len(elem_ids):
+                    groups[-1].extend(elem_ids[offset:])
+            else:
+                split = len(elem_ids) // 2
+                groups = [elem_ids[:split], elem_ids[split:]]
             for idx, grp in enumerate(groups, start=1):
                 if not grp:
                     continue
@@ -132,6 +144,109 @@ def test_synthetic_batch_replaced_container_and_stf_sha256(tmp_path: Path) -> No
 
     v_ok = verify_evo_against_plan(info, expected_count=28, expected_stf_sha256=expected_sha, require_real_products=True)
     assert v_ok["ok"] is True and v_ok["code"] == "ok"
+
+
+def _plan(models=("MODEL-A", "MODEL-B"), counts=(16, 12), files=("a%2Eies", "b%2Eies")):
+    return {
+        "groups": [
+            {"id": f"g{i + 1}", "model": models[i], "count": counts[i],
+             "ies_path": f"C:/ies/{files[i]}", "ies_sha256": f"{i}" * 64}
+            for i in range(len(models))
+        ]
+    }
+
+
+def test_verify_evo_against_plan_success_and_failures(tmp_path: Path) -> None:
+    plan = _plan()
+    evo = _make_synthetic_evo(
+        tmp_path / "ok.evo", elem_count=28,
+        proto_kinds=("RealProduct", "RealProduct"),
+        proto_names=("MODEL-A", "MODEL-B"),
+        proto_files=("a%2Eies", "b%2Eies"),
+        element_counts=(16, 12),
+    )
+    info = inspect_evo_container(evo)
+    verdict = verify_evo_against_plan(info, expected_lamp_plan=plan, require_real_products=True)
+    assert verdict["ok"] is True and verdict["code"] == "ok"
+    assert verdict["ies_bytes_verified"] is False
+    assert verdict["evidence"]["ies_sha256_verified"] is False
+    assert "IES 字节未由容器验证" in verdict["summary"]
+
+    missing_proto = _make_synthetic_evo(
+        tmp_path / "missing.evo", elem_count=12, proto_kinds=("RealProduct",),
+        proto_names=("MODEL-A",), proto_files=("a%2Eies",),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(missing_proto), expected_lamp_plan=plan)
+    assert verdict["ok"] is False
+    assert any(m["code"] == "evo_prototype_missing" for m in verdict["mismatches"])
+
+    extra_proto = _make_synthetic_evo(
+        tmp_path / "extra.evo", elem_count=40,
+        proto_kinds=("RealProduct", "RealProduct", "RealProduct"),
+        proto_names=("MODEL-A", "MODEL-B", "MODEL-C"),
+        proto_files=("a%2Eies", "b%2Eies", "c%2Eies"),
+        element_counts=(16, 12, 12),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(extra_proto), expected_lamp_plan=plan)
+    assert verdict["ok"] is False
+    assert any(m["code"] == "evo_prototype_extra" for m in verdict["mismatches"])
+
+    bad_count = _make_synthetic_evo(
+        tmp_path / "count.evo", elem_count=28,
+        proto_kinds=("RealProduct", "RealProduct"),
+        proto_names=("MODEL-A", "MODEL-B"),
+        proto_files=("a%2Eies", "b%2Eies"),
+        element_counts=(14, 14),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(bad_count), expected_lamp_plan=plan)
+    assert verdict["ok"] is False
+    assert any(m["code"] == "evo_prototype_count_mismatch" for m in verdict["mismatches"])
+
+    bad_model = _make_synthetic_evo(
+        tmp_path / "model.evo", elem_count=28,
+        proto_kinds=("RealProduct", "RealProduct"),
+        proto_names=("WRONG", "MODEL-B"),
+        proto_files=("a%2Eies", "b%2Eies"),
+        element_counts=(16, 12),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(bad_model), expected_lamp_plan=plan)
+    assert verdict["ok"] is False
+    assert any(m["code"] == "evo_model_mismatch" for m in verdict["mismatches"])
+
+    bad_file = _make_synthetic_evo(
+        tmp_path / "file.evo", elem_count=28,
+        proto_kinds=("RealProduct", "RealProduct"),
+        proto_names=("MODEL-A", "MODEL-B"),
+        proto_files=("wrong%2Eies", "b%2Eies"),
+        element_counts=(16, 12),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(bad_file), expected_lamp_plan=plan)
+    assert verdict["ok"] is False
+    assert any(m["code"] == "evo_file_mismatch" for m in verdict["mismatches"])
+
+    duplicate = _make_synthetic_evo(
+        tmp_path / "duplicate.evo", elem_count=28,
+        proto_kinds=("RealProduct", "RealProduct"),
+        proto_names=("MODEL-A", "MODEL-A"),
+        proto_files=("a%2Eies", "a%2Eies"),
+        element_counts=(16, 12),
+    )
+    verdict = verify_evo_against_plan(inspect_evo_container(duplicate), expected_lamp_plan=_plan(counts=(28, 0)))
+    assert verdict["ok"] is False
+    assert any(m["code"] in {"plan_identity_invalid", "evo_duplicate_prototype"} for m in verdict["mismatches"])
+
+    ph_evo = _make_synthetic_evo(
+        tmp_path / "placeholder.evo", elem_count=28,
+        proto_kinds=("Placeholder", "Placeholder"),
+        proto_names=("MODEL-A", "MODEL-B"),
+        proto_files=("a%2Eies", "b%2Eies"),
+        element_counts=(16, 12),
+    )
+    verdict = verify_evo_against_plan(
+        inspect_evo_container(ph_evo), expected_lamp_plan=plan, require_real_products=True
+    )
+    assert verdict["ok"] is False
+    assert any(m["code"] == "placeholder_remaining" for m in verdict["mismatches"])
 
 
 def test_placeholder_partial_and_corrupt_containers(tmp_path: Path) -> None:

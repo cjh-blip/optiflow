@@ -22,7 +22,7 @@ import struct
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import unquote
 
 __all__ = [
@@ -334,8 +334,20 @@ def verify_evo_against_plan(
     expected_count: Optional[int] = None,
     expected_stf_sha256: Optional[str] = None,
     require_real_products: bool = False,
+    expected_lamp_plan: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """对照方案判据校验 `.evo` 快检结果，生成结构化不一致清单。"""
+    def normalized_file(raw: Any) -> str:
+        if not raw:
+            return ""
+        return unquote(str(raw).replace("\\", "/")).rsplit("/", 1)[-1]
+
+    evidence = {
+        "container_checked": ["prototype_model", "element_count", "file_name"],
+        "ies_bytes_verified": False,
+        "ies_sha256_verified": False,
+        "note": "容器只证明原型名称、数量与配光文件名；IES 字节及 SHA-256 须由外部文件核对",
+    }
     if not evo_info.get("ok"):
         code = str(evo_info.get("code") or "invalid_evo")
         msg = str(evo_info.get("error") or "无法读取 .evo 容器")
@@ -346,10 +358,65 @@ def verify_evo_against_plan(
             "summary": msg,
             "actual_count": None,
             "expected_count": expected_count,
+            "ies_bytes_verified": False,
+            "evidence": evidence,
         }
 
     actual_count = evo_info.get("luminaire_count")
     mismatches: List[Dict[str, Any]] = []
+    expected_specs: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    if expected_lamp_plan is not None:
+        groups = expected_lamp_plan.get("groups") if isinstance(expected_lamp_plan, dict) else None
+        if not isinstance(groups, list) or not groups:
+            mismatches.append({
+                "code": "plan_groups_missing",
+                "message": "lamp_plan 缺少 groups，无法逐原型核对 .evo",
+            })
+            groups = []
+        model_files: Dict[str, set] = {}
+        for idx, group in enumerate(groups):
+            if not isinstance(group, dict):
+                mismatches.append({
+                    "code": "plan_group_invalid",
+                    "group_index": idx,
+                    "message": "lamp_plan 存在非对象 group",
+                })
+                continue
+            model = str(group.get("model") or "").strip()
+            raw_file = group.get("ies_path") or group.get("ies_file") or group.get("file_name") or ""
+            file_name = normalized_file(raw_file)
+            try:
+                count = int(group.get("count"))
+            except (TypeError, ValueError):
+                count = 0
+            if not model or not file_name or count <= 0:
+                mismatches.append({
+                    "code": "plan_identity_invalid",
+                    "group_index": idx,
+                    "model": model or None,
+                    "file_name": file_name or None,
+                    "count": count,
+                    "message": "lamp_plan 原型身份字段缺失或数量非正，无法核对 .evo",
+                })
+                continue
+            model_files.setdefault(model, set()).add(file_name)
+            key = (model, file_name)
+            if key not in expected_specs:
+                expected_specs[key] = {"model": model, "file_name": file_name, "count": 0, "group_ids": []}
+            expected_specs[key]["count"] += count
+            expected_specs[key]["group_ids"].append(str(group.get("id") or f"group-{idx + 1}"))
+
+        for model, files in sorted(model_files.items()):
+            if len(files) > 1:
+                mismatches.append({
+                    "code": "plan_prototype_conflict",
+                    "model": model,
+                    "file_names": sorted(files),
+                    "message": f"同一型号在 lamp_plan 中对应多个配光文件：{sorted(files)}",
+                })
+        if expected_count is None and expected_specs:
+            expected_count = sum(int(spec["count"]) for spec in expected_specs.values())
 
     if expected_count is not None and actual_count != int(expected_count):
         err = QuantityMismatch(int(expected_count), int(actual_count or 0))
@@ -377,14 +444,176 @@ def verify_evo_against_plan(
             "message": f"工程中仍有 {evo_info['placeholder_count']} 个占位符灯具原型未完成替换",
         })
 
+    if expected_lamp_plan is not None and expected_specs:
+        actuals: List[Dict[str, Any]] = []
+        for idx, proto in enumerate(evo_info.get("prototypes") or []):
+            if not isinstance(proto, dict):
+                continue
+            names = {
+                key: str(proto.get(key) or "").strip()
+                for key in ("article_name", "display_name", "source_key")
+                if str(proto.get(key) or "").strip()
+            }
+            primary = names.get("article_name") or names.get("display_name") or names.get("source_key") or ""
+            raw_file = proto.get("file_name") or ""
+            file_name = normalized_file(raw_file)
+            try:
+                element_count = int(proto.get("element_count"))
+            except (TypeError, ValueError):
+                element_count = 0
+            actuals.append({
+                "index": idx,
+                "model": primary,
+                "names": names,
+                "file_name": file_name,
+                "element_count": element_count,
+                "consumed": False,
+            })
+
+        def _take(predicate) -> Optional[Dict[str, Any]]:
+            for item in actuals:
+                if not item["consumed"] and predicate(item):
+                    item["consumed"] = True
+                    return item
+            return None
+
+        for (model, file_name), spec in expected_specs.items():
+            expected_n = int(spec["count"])
+            same_model_file = [
+                item for item in actuals
+                if not item["consumed"] and item["model"] == model and item["file_name"] == file_name
+            ]
+            exact = [
+                item for item in same_model_file
+                if (item["names"].get("article_name") or item["names"].get("display_name")) == model
+            ]
+            if exact:
+                chosen = exact[0]
+                chosen["consumed"] = True
+                for duplicate in exact[1:]:
+                    duplicate["consumed"] = True
+                    mismatches.append({
+                        "code": "evo_duplicate_prototype",
+                        "expected_model": model,
+                        "expected_file_name": file_name,
+                        "prototype_index": duplicate["index"],
+                        "message": f".evo 中同一型号/配光文件出现重复原型：{model} / {file_name}",
+                    })
+                if chosen["element_count"] != expected_n:
+                    mismatches.append({
+                        "code": "evo_prototype_count_mismatch",
+                        "expected_model": model,
+                        "expected_file_name": file_name,
+                        "expected_count": expected_n,
+                        "actual_count": chosen["element_count"],
+                        "message": (
+                            f"原型 {model} 数量不一致：方案 {expected_n} 盏，"
+                            f".evo 实际 {chosen['element_count']} 盏"
+                        ),
+                    })
+                continue
+
+            same_model = _take(lambda item, m=model: item["model"] == m)
+            if same_model is not None:
+                if same_model["file_name"] == file_name:
+                    mismatches.append({
+                        "code": "evo_prototype_name_mismatch",
+                        "expected_model": model,
+                        "expected_file_name": file_name,
+                        "actual_names": same_model["names"],
+                        "prototype_index": same_model["index"],
+                        "message": f".evo 原型名称与 lamp_plan 不一致：{same_model['names']}",
+                    })
+                else:
+                    mismatches.append({
+                        "code": "evo_file_mismatch",
+                        "expected_model": model,
+                        "expected_file_name": file_name,
+                        "actual_file_name": same_model["file_name"],
+                        "prototype_index": same_model["index"],
+                        "message": (
+                            f"原型 {model} 配光文件不一致：期望 {file_name}，"
+                            f".evo 实际 {same_model['file_name'] or '缺失'}"
+                        ),
+                    })
+                if same_model["element_count"] != expected_n:
+                    mismatches.append({
+                        "code": "evo_prototype_count_mismatch",
+                        "expected_model": model,
+                        "expected_count": expected_n,
+                        "actual_count": same_model["element_count"],
+                        "message": (
+                            f"原型 {model} 数量不一致：方案 {expected_n} 盏，"
+                            f".evo 实际 {same_model['element_count']} 盏"
+                        ),
+                    })
+                continue
+
+            same_file = _take(lambda item, f=file_name: item["file_name"] == f)
+            if same_file is not None:
+                mismatches.append({
+                    "code": "evo_model_mismatch",
+                    "expected_model": model,
+                    "actual_model": same_file["model"] or None,
+                    "expected_file_name": file_name,
+                    "prototype_index": same_file["index"],
+                    "message": (
+                        f".evo 原型型号不一致：期望 {model}，"
+                        f"实际 {same_file['model'] or '缺失'}"
+                    ),
+                })
+                if same_file["element_count"] != expected_n:
+                    mismatches.append({
+                        "code": "evo_prototype_count_mismatch",
+                        "expected_model": model,
+                        "expected_count": expected_n,
+                        "actual_count": same_file["element_count"],
+                        "message": (
+                            f"原型 {model} 数量不一致：方案 {expected_n} 盏，"
+                            f".evo 实际 {same_file['element_count']} 盏"
+                        ),
+                    })
+                continue
+
+            mismatches.append({
+                "code": "evo_prototype_missing",
+                "expected_model": model,
+                "expected_file_name": file_name,
+                "expected_count": expected_n,
+                "message": f".evo 缺少原型：{model} / {file_name}",
+            })
+
+        for item in actuals:
+            if item["consumed"]:
+                continue
+            mismatches.append({
+                "code": "evo_prototype_extra",
+                "actual_model": item["model"] or None,
+                "actual_file_name": item["file_name"] or None,
+                "actual_count": item["element_count"],
+                "prototype_index": item["index"],
+                "message": (
+                    f".evo 多出 lamp_plan 未声明的原型："
+                    f"{item['model'] or '缺失'} / {item['file_name'] or '缺失'}"
+                ),
+            })
+
     if not mismatches:
+        summary = (
+            f".evo 校验通过（{actual_count} 盏 / {evo_info.get('prototype_count')} 原型，"
+            f"{evo_info.get('replacement_mode')}）"
+        )
+        if expected_lamp_plan is not None:
+            summary += "；逐原型型号/数量/文件名一致，IES 字节未由容器验证"
         return {
             "ok": True,
             "code": "ok",
             "mismatches": [],
-            "summary": f".evo 校验通过（{actual_count} 盏 / {evo_info.get('prototype_count')} 原型，{evo_info.get('replacement_mode')}）",
+            "summary": summary,
             "actual_count": actual_count,
             "expected_count": expected_count,
+            "ies_bytes_verified": False,
+            "evidence": evidence,
         }
 
     primary_code = mismatches[0]["code"]
@@ -395,4 +624,6 @@ def verify_evo_against_plan(
         "summary": "；".join(m["message"] for m in mismatches),
         "actual_count": actual_count,
         "expected_count": expected_count,
+        "ies_bytes_verified": False,
+        "evidence": evidence,
     }

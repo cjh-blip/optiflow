@@ -3,6 +3,11 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.12.2 — 2026-12-21
+- **P0 灯具身份链逐原型对账（`src/optiflow/adapters/dialux/evo_container.py`、`tests/test_evo_container.py`）**：
+  - `verify_evo_against_plan` 支持按同 run `lamp_plan.json` 逐原型核对型号/名称、数量与配光文件名（缺原型、多原型、错数量、错型号、错配光文件均 fail-closed）；
+  - 诚实标注 `ies_bytes_verified=False`（容器不证明 IES 字节内容，IES SHA-256 由外部文件核对）。
+
 ## v1.12.1 — 2026-12-15
 - **修复 3D 家具坐标偏移、四向靠墙朝向、ACIS 变换尺寸与 `039` 桌子误判（`src/optiflow/_m3d_geom.py`、`src/optiflow/furniture_catalog.py`、`tests/test_furniture_catalog_3tier.py`）**：
   - 提取 171 条室内 `.m3d` 经 ACIS `transform` 后的真实局部尺寸与质心相对局部原点偏移表（`_m3d_geom.py`），修正 `Tisch_P4+P1.m3d` 等 3 款 Graphis 桌因未应用 ACIS 90° 旋转导致的 X/Y 互换与朝向反差；
