@@ -3,6 +3,12 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.13.0 — 2026-12-23
+- **原生 Google Gemini Interactions API 与多模态统一对话助手（`src/optiflow/llm_client.py`、`src/optiflow/vision_review.py`、`src/optiflow/assistant_chat.py`、`tests/test_gemini_interactions.py`）**：
+  - `llm_client.py` 新增 `provider="gemini"` 与 `chat_multimodal_json()`（默认 `gemini-helium`，支持 `gemini-4-neon` / `gemini-4-carbon` 与 `thinking_level`）；已装 `google-genai` SDK 优先，未装时走纯标准库 `urllib.request` 调用 `POST /v1/interactions`（`x-goog-api-key` + `Api-Revision: 2026-05-20`），`probe_llm()` 支持 `GET /v1/models` 且错误日志对密钥脱敏；默认未显式指定时保持 `openai_compat` 离线态避免宿主机环境变量污染测试。
+  - 新增 `vision_review.py` 支持多模态图像/PDF 照明视觉审图（结构化 JSON Schema、`thinking_level="low"`、60s 超时、`previous_interaction_id` 多轮追问、白名单动作过滤与离线数值核查兜底）。
+  - 新增 `assistant_chat.py` 提供统一对话入口，自动融合 GB/T 50034-2024 检索、运行数值上下文、多模态图片/PDF 与受控 diff 建议，无模型或远端失败时自动回退离线确定性引导回复。
+
 ## v1.12.2 — 2026-12-21
 - **P0 灯具身份链逐原型对账（`src/optiflow/adapters/dialux/evo_container.py`、`tests/test_evo_container.py`）**：
   - `verify_evo_against_plan` 支持按同 run `lamp_plan.json` 逐原型核对型号/名称、数量与配光文件名（缺原型、多原型、错数量、错型号、错配光文件均 fail-closed）；
