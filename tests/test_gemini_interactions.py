@@ -132,6 +132,7 @@ def test_gemini_interactions_rest_headers_schema_multimodal_and_followup(monkeyp
     assert captured["headers"]["api-revision"] == "2026-05-20"
     body = captured["body"]
     assert body["model"] == "gemini-helium"
+    assert body["generation_config"]["thinking_level"] == "low"
     assert body["previous_interaction_id"] == "inter-prev-001"
     assert body["response_format"]["type"] == "text"
     assert body["response_format"]["mime_type"] == "application/json"

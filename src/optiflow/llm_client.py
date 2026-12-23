@@ -201,6 +201,7 @@ def _call_gemini_interaction(
     response_schema: Optional[Dict[str, Any]] = None,
     previous_interaction_id: Optional[str] = None,
     temperature: float = 0.1,
+    thinking_level: Optional[str] = None,
     timeout: float = 30.0,
 ) -> Dict[str, Any]:
     """调用 Gemini Interactions API（已装 ``google-genai`` SDK 优先，否则走标准库 REST）。"""
@@ -208,10 +209,14 @@ def _call_gemini_interaction(
     if not cfg["configured"]:
         return {"ok": False, "code": "llm_unconfigured", "error": "Gemini 未启用或缺少 API Key"}
 
+    gen_cfg: Dict[str, Any] = {"temperature": float(temperature)}
+    if thinking_level:
+        gen_cfg["thinking_level"] = str(thinking_level).strip()
+
     kwargs: Dict[str, Any] = {
         "model": cfg["model"],
         "input": input_payload,
-        "generation_config": {"temperature": float(temperature)},
+        "generation_config": gen_cfg,
     }
     if system_instruction:
         kwargs["system_instruction"] = system_instruction
@@ -427,6 +432,7 @@ def chat_json(
     config: Optional[Dict[str, Any]] = None,
     timeout: float = 15.0,
     temperature: float = 0.1,
+    thinking_level: Optional[str] = None,
     response_schema: Optional[Dict[str, Any]] = None,
     previous_interaction_id: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -443,6 +449,7 @@ def chat_json(
             response_schema=response_schema,
             previous_interaction_id=previous_interaction_id,
             temperature=temperature,
+            thinking_level=thinking_level,
             timeout=timeout,
         )
         if not res.get("ok"):
@@ -480,8 +487,9 @@ def chat_multimodal_json(
     attachments: Sequence[Dict[str, Any]],
     *,
     config: Optional[Dict[str, Any]] = None,
-    timeout: float = 30.0,
+    timeout: float = 60.0,
     temperature: float = 0.2,
+    thinking_level: Optional[str] = None,
     response_schema: Optional[Dict[str, Any]] = None,
     previous_interaction_id: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -513,6 +521,7 @@ def chat_multimodal_json(
             response_schema=response_schema,
             previous_interaction_id=previous_interaction_id,
             temperature=temperature,
+            thinking_level=thinking_level,
             timeout=timeout,
         )
         if not res.get("ok"):

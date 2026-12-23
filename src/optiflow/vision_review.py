@@ -268,6 +268,8 @@ def review_lighting_visual(
         user_prompt,
         attachments,
         config=cfg,
+        timeout=60.0,
+        thinking_level="low" if cfg["provider"] == "gemini" else None,
         response_schema=VISION_REVIEW_SCHEMA if cfg["provider"] == "gemini" else None,
         previous_interaction_id=previous_interaction_id,
     )
