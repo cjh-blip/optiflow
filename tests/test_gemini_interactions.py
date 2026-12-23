@@ -195,3 +195,79 @@ def test_vision_review_offline_deterministic_fallback() -> None:
     assert res["requires_confirmation"] is True
     assert len(res["findings"]) == 3
     assert len(res["actions"]) >= 2
+
+
+def test_assistant_chat_offline_and_gemini_multiturn(monkeypatch) -> None:
+    from optiflow import assistant_chat
+
+    # 1) Offline reply blends onboarding + GB retrieval + controlled action diff
+    off = assistant_chat.run_assistant_chat(
+        "视频会议室标准多少照度？把目标照度改成 750 lx",
+        run_context={"room_name": "208会议室", "luminaire_count": 28},
+        current_state={"target_lux": 300.0},
+        llm_config={"enabled": False},
+    )
+    assert off["ok"] is True and off["mode"] == "offline_deterministic"
+    assert off["applied"] is False and off["requires_confirmation"] is True
+    assert off["gb_references"] and "750" in off["reply"]
+    assert any(d["after"] == 750.0 for d in off["diff"])
+
+    # 2) Gemini multiturn chat with whitelist action sanitization
+    seen: Dict[str, Any] = {}
+
+    class _FakeOpener:
+        def open(self, req, timeout=60.0):  # noqa: ARG002
+            seen["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp(
+                {
+                    "id": "chat-turn-2",
+                    "steps": [
+                        {
+                            "type": "model_output",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": json.dumps(
+                                        {
+                                            "reply": "先看你的房间用途，会议室通常建议 300–750 lx。",
+                                            "recommended_actions": [
+                                                {"action": "set_target_lux", "params": {"value": 500}, "reason": "折中"},
+                                                {"action": "delete_all_files", "params": {}, "reason": "越界"},
+                                            ],
+                                            "gb_references": ["GB/T 50034-2024"],
+                                            "follow_ups": ["看看暗区", "找 4000K 灯"],
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
+
+    monkeypatch.setattr(llm_client, "_build_opener", lambda url: _FakeOpener())
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _no_genai(name, *args, **kwargs):
+        if name == "google" or name.startswith("google."):
+            raise ImportError("force rest")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_genai)
+
+    on = assistant_chat.run_assistant_chat(
+        "我不太确定要什么亮度",
+        previous_interaction_id="chat-turn-1",
+        current_state={"target_lux": 300.0},
+        llm_config={"provider": "gemini", "enabled": True, "api_key": "fake-k"},
+    )
+    assert on["ok"] is True and on["mode"] == "gemini_multimodal"
+    assert on["interaction_id"] == "chat-turn-2"
+    assert seen["body"]["previous_interaction_id"] == "chat-turn-1"
+    assert seen["body"]["generation_config"]["thinking_level"] == "low"
+    assert len(on["actions"]) == 1 and on["actions"][0]["action"] == "set_target_lux"
+    assert len(on["rejected_actions"]) == 1
+    assert on["follow_ups"] == ["看看暗区", "找 4000K 灯"]
