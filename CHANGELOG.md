@@ -3,6 +3,13 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.14.0 — 2026-12-30
+- **协作外壳 Phase 1–3（`src/optiflow/{event_bus,run_assets,human_auth,proposals,ai_connect}.py`、`workflow.py`、`api.py`、`shell.py`、`web/index.html`、`SKILL.md`、`tests/test_collab_*.py`）**：
+  - **Phase 1（事件流与资产隔离）**：新增纯标准库 `EventBus`（`<state_root>/runs/events.jsonl` 与按 `run_id` 镜像，重启续接单调 `seq`，输出 SSE `text/event-stream`）与 `RunAssetStore`（`runs/<run_id>/assets/` 强隔离 + 原子写 `assets_manifest.json` + 白名单路径解析防穿越 + `images_dict_for_report`），并在 `WorkflowService` 自动发射 `workflow.{created,stage,status,receipt}` 事件。
+  - **Phase 2（人类审批防伪边界与分槽位提案队列）**：新增 `HumanApprovalGuard`（内存随机签发 `HttpOnly; SameSite=Strict` Cookie + `X-OptiFlow-Human-Token` CSRF Header + 回环 `Host`/`Origin`/`Referer` 校验，忽略请求体 `caller`，递归脱敏 `sanitize_settings`）；新增 `ProposalStore`（按 `slot_key` / `room:{room_id}` / `proposal:{id}` 分槽位隔离，`PROPOSE_ONLY` 提案、`rN` 乐观锁 `409 STALE_CONFLICT` 与一键 `undo_slot` 回滚）。
+  - **Phase 3（动态 AI 接入与随仓 SKILL.md）**：新增 `ai_connect.py`（实时派生自 `commands.COMMANDS` 与 `mcp._derived_tools()`，内置无 `mcp` 环境的纯标准库 Schema 兜底，收紧 `READ_ONLY_PREFIXES = ("readonly.",)` 且未登记命令 fail-closed）与 `SKILL.md`。
+  - **HTTP/Web 集成与安全加固**：`api.py` 兼容全部既有路由，新增 `/api/events`、`/api/runs/{run_id}/assets[/{key}]`、`/api/proposals[/{id}/accept|/{id}/reject|/undo]`、`/api/settings`（人类鉴权 + 脱敏）、`/api/ai-connect`、`/api/commands/call`（非只读强制人类鉴权），`401` 前先排空请求体，内联 SVG 附加 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`，`server.shutdown()` 前置位 `shutdown_event` 优雅结束 SSE；`web/index.html` 升级为 3 页签（「设计工作台」默认展开保既有 ID、「实时流 & 提案队列」、「AI 接入与调试」），零 CDN / 零 npm 依赖。
+
 ## v1.13.0 — 2026-12-23
 - **原生 Google Gemini Interactions API 与多模态统一对话助手（`src/optiflow/llm_client.py`、`src/optiflow/vision_review.py`、`src/optiflow/assistant_chat.py`、`tests/test_gemini_interactions.py`）**：
   - `llm_client.py` 新增 `provider="gemini"` 与 `chat_multimodal_json()`（默认 `gemini-helium`，支持 `gemini-4-neon` / `gemini-4-carbon` 与 `thinking_level`）；已装 `google-genai` SDK 优先，未装时走纯标准库 `urllib.request` 调用 `POST /v1/interactions`（`x-goog-api-key` + `Api-Revision: 2026-05-20`），`probe_llm()` 支持 `GET /v1/models` 且错误日志对密钥脱敏；默认未显式指定时保持 `openai_compat` 离线态避免宿主机环境变量污染测试。
