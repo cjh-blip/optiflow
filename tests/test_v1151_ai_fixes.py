@@ -85,3 +85,70 @@ def test_report_assembler_ies_cct_and_ra_warning() -> None:
     assert "元数据提示" in md
     assert "4000 K" in md
     assert "Ra=100" in md
+
+
+def test_furniture_catalog_desk_height_and_axis_alignment() -> None:
+    from optiflow.furniture_catalog import load_furniture_catalog, match_furniture_item
+
+    cat = load_furniture_catalog()
+
+    # 1. Office workstation desk must NOT match industrial Werkbaenke
+    ws = {
+        "id": "F01_ws",
+        "room_id": "R1",
+        "name": "8人双面对坐长工位桌",
+        "kind": "table",
+        "bbox": [0.1, 4.25, 4.7, 5.45],
+        "dims_m": [4.6, 1.2, 0.75],
+        "height_m": 0.75,
+        "rotation_z_deg": 0.0,
+    }
+    rec_ws = match_furniture_item(ws, cat)
+    assert rec_ws["subcategory"] != "Werkbaenke"
+    assert rec_ws["height_m"] == 0.75
+
+    # 2. Low return cabinet keeps 0.72m height & matches a low cabinet (not 2.0m wardrobe)
+    cab_low = {
+        "id": "F11_ret",
+        "room_id": "R1",
+        "name": "大班台东侧副柜",
+        "kind": "cabinet",
+        "bbox": [3.52, 0.85, 4.02, 2.05],
+        "dims_m": [0.5, 1.2, 0.72],
+        "height_m": 0.72,
+        "rotation_z_deg": 0.0,
+    }
+    rec_low = match_furniture_item(cab_low, cat)
+    assert rec_low["height_m"] == 0.72
+    assert rec_low["catalog_dims_m"][2] <= 1.0
+
+    # 3. Tall AC tower keeps 1.78m height
+    ac = {
+        "id": "F13_ac",
+        "room_id": "R1",
+        "name": "西南角立式空调",
+        "kind": "cabinet",
+        "bbox": [0.15, 0.1, 0.67, 0.52],
+        "dims_m": [0.52, 0.42, 1.78],
+        "height_m": 1.78,
+        "rotation_z_deg": 0.0,
+    }
+    rec_ac = match_furniture_item(ac, cat)
+    assert rec_ac["height_m"] == 1.78
+
+    # 4. Coffee table (0.65x1.30x0.45) aligns long axis with 60x120_couch.m3d without 90° distortion
+    tea = {
+        "id": "F15_tea",
+        "room_id": "R1",
+        "name": "岩板茶几",
+        "kind": "table",
+        "bbox": [5.35, 2.75, 6.0, 4.05],
+        "dims_m": [1.3, 0.65, 0.45],
+        "height_m": 0.45,
+        "rotation_z_deg": 270.0,
+    }
+    rec_tea = match_furniture_item(tea, cat)
+    assert rec_tea["height_m"] == 0.45
+    tx, ty, _tz = rec_tea["target_dims_m"]
+    cx, cy, _cz = rec_tea["catalog_dims_m"]
+    assert (tx > ty) == (cx > cy), f"Axis swap distortion: target={rec_tea['target_dims_m']} cat={rec_tea['catalog_dims_m']}"

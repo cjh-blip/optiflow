@@ -57,7 +57,6 @@ _CATEGORY_SPECS: Dict[str, Dict[str, Any]] = {
             "Tische\\Graphis",
             "Tische\\Nomos_detailliert",
             "Tische\\Eckschreibtische",
-            "Werkbaenke",
         ),
         "default_h": 0.75,
         "clamp": (0.68, 0.82),
@@ -519,6 +518,14 @@ def _compute_rotation_and_dims(
 
     if explicit_rot is not None:
         rot_z = explicit_rot
+        if best is not None:
+            cat_dx, cat_dy = float(best["dim_x_m"]), float(best["dim_y_m"])
+            mod180_pre = rot_z % 180.0
+            lx, ly = (length, w) if 45.0 <= mod180_pre <= 135.0 else (w, length)
+            cat_sq = abs(cat_dx - cat_dy) / max(cat_dx, cat_dy, 1e-3) < 0.08
+            ir_sq = abs(lx - ly) / max(lx, ly, 1e-3) < 0.08
+            if not cat_sq and not ir_sq and (lx > ly) != (cat_dx > cat_dy):
+                rot_z = round((rot_z + 90.0) % 360.0, 2)
     elif best is not None:
         cat_dx, cat_dy = float(best["dim_x_m"]), float(best["dim_y_m"])
         cat_sq = abs(cat_dx - cat_dy) / max(cat_dx, cat_dy, 1e-3) < 0.08
@@ -555,6 +562,18 @@ def match_furniture_item(
     preferred_subs = set(spec["subcategories"])
     pool = list(catalog.get("items") or []) if category != "whiteboard" else []
 
+    dims_in = item.get("dims_m")
+    has_dims_h = isinstance(dims_in, (list, tuple)) and len(dims_in) >= 3
+    raw_h_val = dims_in[2] if has_dims_h else item.get("height_m")
+    explicit_h: Optional[float] = None
+    try:
+        cand_h = float(raw_h_val) if raw_h_val is not None else None
+        if cand_h is not None and 0.25 <= cand_h <= 2.40:
+            if has_dims_h or bool(item.get("height_explicit")) or abs(cand_h - 0.75) > 0.05:
+                explicit_h = cand_h
+    except (TypeError, ValueError):
+        explicit_h = None
+
     best: Optional[Dict[str, Any]] = None
     best_score = float("inf")
     if pool:
@@ -562,13 +581,14 @@ def match_furniture_item(
         for cand in (sub_pool or pool):
             d_long = abs(cand["long_m"] - long_side) / max(long_side, 0.30)
             d_short = abs(cand["short_m"] - short_side) / max(short_side, 0.30)
-            score = d_long + d_short + (0.0 if cand.get("subcategory") in preferred_subs else 0.40)
+            d_h = (0.5 * abs(cand["dim_z_m"] - explicit_h) / max(explicit_h, 0.40)) if explicit_h is not None else 0.0
+            score = d_long + d_short + d_h + (0.0 if cand.get("subcategory") in preferred_subs else 0.40)
             if score < best_score:
                 best_score, best = score, cand
 
     cat_src = str(catalog.get("catalog_source") or "")
     if best is not None:
-        height_m = round(_clamp(float(best["dim_z_m"]), spec["clamp"]), 3)
+        height_m = round(explicit_h, 3) if explicit_h is not None else round(_clamp(float(best["dim_z_m"]), spec["clamp"]), 3)
         matched_file, matched_name, subcategory = best["file"], best["name_main"], best["subcategory"]
         catalog_dims = [best["dim_x_m"], best["dim_y_m"], best["dim_z_m"]]
         match_source = "builtin" if cat_src == "builtin" else "csv"
