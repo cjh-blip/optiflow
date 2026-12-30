@@ -43,12 +43,10 @@ READ_ONLY_COMMANDS: frozenset[str] = frozenset(
     }
 )
 
-#: Narrow prefixes guaranteed to be read-only inspection namespaces.
-READ_ONLY_PREFIXES: tuple[str, ...] = (
-    "readonly.",
-    "inspect.",
-    "query.",
-)
+#: Narrow prefix guaranteed to be a read-only inspection namespace.
+#: Broad prefixes such as ``inspect.`` or ``query.`` are intentionally excluded
+#: so future mutating commands cannot slip past human approval checks.
+READ_ONLY_PREFIXES: tuple[str, ...] = ("readonly.",)
 
 
 def is_read_only_command(command_id: str) -> bool:
@@ -105,11 +103,56 @@ def build_cli_examples(*, python_executable: str | None = None) -> dict[str, str
     }
 
 
-def build_tools_catalog() -> dict[str, Any]:
-    """Query ``mcp._derived_tools()`` live and enrich entries from ``commands.COMMANDS``."""
-    from optiflow import mcp
+def _fallback_json_schema(cmd: commands.Command) -> dict[str, Any]:
+    """Pure-stdlib mirror of ``optiflow.mcp._json_schema`` for minimal venvs without ``mcp``."""
+    type_map = {
+        "str": "string",
+        "path": "string",
+        "markdown": "string",
+        "int": "integer",
+        "float": "number",
+        "bool": "boolean",
+        "json": ["object", "array", "string"],
+    }
+    props: dict[str, Any] = {}
+    required: list[str] = []
+    for p in cmd.params:
+        js_type = type_map.get(p.type)
+        props[p.name] = {"type": js_type} if js_type else {}
+        props[p.name]["description"] = p.help or p.type
+        if p.default is not None:
+            props[p.name]["default"] = p.default
+        if p.enum:
+            props[p.name]["enum"] = list(p.enum)
+        if p.required:
+            required.append(p.name)
+    schema: dict[str, Any] = {"type": "object", "properties": props}
+    if required:
+        schema["required"] = required
+    return schema
 
-    derived = mcp._derived_tools()
+
+def _fallback_derived_tools() -> dict[str, dict[str, Any]]:
+    """Pure-stdlib mirror of ``optiflow.mcp._derived_tools`` from ``commands.COMMANDS``."""
+    return {
+        cid: {
+            "name": cid,
+            "description": f"{cmd.description}｜返回 {cmd.returns}",
+            "inputSchema": _fallback_json_schema(cmd),
+        }
+        for cid, cmd in sorted(commands.COMMANDS.items())
+    }
+
+
+def build_tools_catalog() -> dict[str, Any]:
+    """Query ``mcp._derived_tools()`` live (with stdlib fallback) and enrich from ``COMMANDS``."""
+    try:
+        from optiflow import mcp
+
+        derived = mcp._derived_tools()
+    except ImportError:
+        derived = _fallback_derived_tools()
+
     tools: list[dict[str, Any]] = []
     for cid in sorted(derived):
         row = dict(derived[cid])

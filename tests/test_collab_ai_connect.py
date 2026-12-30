@@ -6,7 +6,12 @@ import re
 import sys
 from pathlib import Path
 
-from optiflow import ai_connect, commands, mcp
+from optiflow import ai_connect, commands
+
+try:
+    from optiflow import mcp as _mcp
+except ImportError:  # pragma: no cover - minimal venv without mcp/anyio
+    _mcp = None
 
 
 def test_dynamic_registration_sync_in_catalog_and_mcp():
@@ -31,14 +36,16 @@ def test_dynamic_registration_sync_in_catalog_and_mcp():
     commands.register(ro_cmd)
     commands.register(mut_cmd)
     try:
-        derived = mcp._derived_tools()
         catalog = ai_connect.build_tools_catalog()
         by_name = {t["name"]: t for t in catalog["tools"]}
 
-        assert ro_id in derived and mut_id in derived
         assert ro_id in by_name and mut_id in by_name
-        assert catalog["count"] == len(catalog["tools"]) == len(derived)
+        assert catalog["count"] == len(catalog["tools"]) == len(commands.COMMANDS)
         assert [t["name"] for t in catalog["tools"]] == sorted(by_name)
+        if _mcp is not None:
+            derived = _mcp._derived_tools()
+            assert ro_id in derived and mut_id in derived
+            assert catalog["count"] == len(derived)
 
         ro_entry = by_name[ro_id]
         assert ro_entry["group"] == "probe"
@@ -58,7 +65,23 @@ def test_dynamic_registration_sync_in_catalog_and_mcp():
     after_catalog = ai_connect.build_tools_catalog()
     after_names = {t["name"] for t in after_catalog["tools"]}
     assert ro_id not in after_names and mut_id not in after_names
-    assert ro_id not in mcp._derived_tools() and mut_id not in mcp._derived_tools()
+    if _mcp is not None:
+        assert ro_id not in _mcp._derived_tools() and mut_id not in _mcp._derived_tools()
+
+
+def test_catalog_stdlib_fallback_when_mcp_missing(monkeypatch):
+    # Force ImportError on `from optiflow import mcp`
+    monkeypatch.setitem(sys.modules, "optiflow.mcp", None)
+    catalog = ai_connect.build_tools_catalog()
+    assert catalog["count"] == len(catalog["tools"]) == len(commands.COMMANDS)
+    by_name = {t["name"]: t for t in catalog["tools"]}
+    assert "service.capabilities" in by_name
+    assert by_name["service.capabilities"]["read_only"] is True
+    assert by_name["service.capabilities"]["inputSchema"]["type"] == "object"
+    assert by_name["workflow.start_parse"]["read_only"] is False
+    if _mcp is not None:
+        monkeypatch.undo()
+        assert ai_connect.build_tools_catalog()["tools"] == catalog["tools"]
 
 
 def test_is_read_only_command_classification():
@@ -80,12 +103,13 @@ def test_is_read_only_command_classification():
         "furniture.from_ir",
         "lampgate.search",
         "evo.inspect",
-        "inspect.scene",
-        "query.rooms",
+        "readonly.safe_probe",
     ):
         assert ai_connect.is_read_only_command(cid) is True, cid
 
     for cid in (
+        "inspect.scene",
+        "query.rooms",
         "workflow.start_parse",
         "workflow.confirm",
         "workflow.select",
@@ -191,7 +215,9 @@ def test_build_ai_connect_payload():
     assert payload["mcp_config"]["mcpServers"]["optiflow"]["env"] == {
         "GUANGSHU_MCP_PLATFORM_ONLY": "1"
     }
-    assert payload["catalog"]["count"] == len(mcp._derived_tools())
+    assert payload["catalog"]["count"] == len(commands.COMMANDS)
+    if _mcp is not None:
+        assert payload["catalog"]["count"] == len(_mcp._derived_tools())
     assert payload["endpoints_hint"] == {
         "events_sse": "http://127.0.0.1:9999/api/events",
         "proposals": "http://127.0.0.1:9999/api/proposals",

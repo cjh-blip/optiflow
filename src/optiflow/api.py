@@ -109,13 +109,17 @@ class _Handler(BaseHTTPRequestHandler):
             host_str = f"[{host_str}]"
         return f"http://{host_str}:{bound_port}"
 
-    def _require_human_auth(self) -> bool:
+    def _require_human_auth(self, *, drain: bool = False) -> bool:
         """Verify HttpOnly cookie + CSRF token + loopback origin.
 
         Never inspects or trusts any ``caller`` field in request body.
+        When ``drain=True``, consumes up to ``DRAIN_CAP`` bytes *before*
+        sending ``401`` so clients reliably read the JSON error response.
         """
         ok, reason = self.human_auth.verify_request(self.headers)
         if not ok:
+            if drain:
+                self._drain_body(int(self.headers.get("Content-Length") or 0))
             self._send(401, {
                 "error": f"需要人类审批权限：{reason}",
                 "code": "HUMAN_AUTH_REQUIRED",
@@ -350,8 +354,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type_for(path))
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         if inline:
             self.send_header("Cache-Control", "no-store")
+            if path.suffix.lower() == ".svg":
+                self.send_header("Content-Security-Policy", "sandbox")
         else:
             self.send_header("Content-Disposition",
                              f'attachment; filename="{path.name}"')
@@ -495,8 +502,7 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 self._send(201, proposal)
             elif path == "/api/proposals/undo":
-                if not self._require_human_auth():
-                    self._drain_body(int(self.headers.get("Content-Length") or 0))
+                if not self._require_human_auth(drain=True):
                     return
                 body = self._read_json()
                 slot_key = str(body.get("slot_key") or "").strip()
@@ -515,8 +521,7 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 self._send(200, res)
             elif path.startswith("/api/proposals/") and path.endswith("/accept"):
-                if not self._require_human_auth():
-                    self._drain_body(int(self.headers.get("Content-Length") or 0))
+                if not self._require_human_auth(drain=True):
                     return
                 parts = [p for p in path.split("/") if p]
                 if len(parts) != 4:
@@ -554,8 +559,7 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 self._send(200, res)
             elif path.startswith("/api/proposals/") and path.endswith("/reject"):
-                if not self._require_human_auth():
-                    self._drain_body(int(self.headers.get("Content-Length") or 0))
+                if not self._require_human_auth(drain=True):
                     return
                 parts = [p for p in path.split("/") if p]
                 if len(parts) != 4:
@@ -578,8 +582,7 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 self._send(200, proposal)
             elif path == "/api/settings":
-                if not self._require_human_auth():
-                    self._drain_body(int(self.headers.get("Content-Length") or 0))
+                if not self._require_human_auth(drain=True):
                     return
                 body = self._read_json()
                 with self.settings_lock:
@@ -597,7 +600,7 @@ class _Handler(BaseHTTPRequestHandler):
                 cmd_id = str(body.get("command") or "").strip()
                 if not cmd_id:
                     raise ValueError("缺少必填字段 command")
-                if not is_read_only_command(cmd_id) and not self._require_human_auth():
+                if not is_read_only_command(cmd_id) and not self._require_human_auth(drain=False):
                     return
                 params = body.get("params") if body.get("params") is not None else {}
                 if not isinstance(params, dict):

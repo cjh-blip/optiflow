@@ -197,6 +197,8 @@ def test_phase1_assets_isolation_and_traversal(live_env) -> None:
         st, body, hdrs = anon.open_raw(f"{base}/api/runs/{rid}/assets/{key}")
         assert st == 200
         assert hdrs.get("Content-Type", "").startswith("image/svg+xml")
+        assert hdrs.get("X-Content-Type-Options") == "nosniff"
+        assert hdrs.get("Content-Security-Policy") == "sandbox"
         assert body == expected
 
     # Unknown key, unknown run, and traversal attempts -> 404
@@ -364,7 +366,7 @@ def test_phase2_auth_settings_optimistic_lock_multiroom_and_undo(live_env) -> No
         ("POST", f"/api/proposals/{prop_rej['proposal_id']}/reject", {"caller": "web_ui"}),
         ("POST", "/api/proposals/undo", {"slot_key": "room:A", "caller": "web_ui"}),
         ("GET", "/api/settings", None),
-        ("POST", "/api/settings", {"api_key": "sk-evil", "caller": "web_ui"}),
+        ("POST", "/api/settings", {"api_key": "sk-evil", "caller": "web_ui", "pad": "x" * 2048}),
     ):
         st, err = ai.request_json(f"{base}{path}", method=method, body=body)
         assert st == 401, f"expected 401 for forged {method} {path}, got {st}: {err}"
