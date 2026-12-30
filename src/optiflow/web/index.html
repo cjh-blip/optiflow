@@ -13,14 +13,15 @@
 * { box-sizing: border-box; }
 body { margin:0; padding:28px 18px 60px; background:var(--bg); color:var(--fg);
        font:15px/1.65 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
-main { max-width: 860px; margin: 0 auto; }
+main { max-width: 980px; margin: 0 auto; }
+.header-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 h1 { font-size: 24px; margin: 0 0 4px; }
-pre { white-space: pre-wrap; font-size: 13px; line-height: 1.6; max-height: 420px;
+pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.6; max-height: 420px;
       overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 12px;
       margin: 0 0 12px; }
 h2 { font-size: 16px; margin: 0 0 14px; }
 h3 { font-size: 14px; margin: 18px 0 8px; color: var(--mute); font-weight: 600; }
-.sub { color: var(--mute); margin: 0 0 24px; }
+.sub { color: var(--mute); margin: 0 0 16px; }
 .card { background: var(--card); border:1px solid var(--line); border-radius: 10px;
         padding: 20px; margin-bottom: 18px; }
 .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
@@ -30,9 +31,13 @@ input, textarea { width:100%; margin-top:5px; padding:8px 10px; border:1px solid
 button { margin-top:16px; padding:10px 22px; border:0; border-radius:6px;
          background:var(--accent); color:#fff; font-size:15px; cursor:pointer; }
 button:disabled { opacity:.5; cursor:default; }
+button.btn-sm { margin-top:0; padding:6px 12px; font-size:13px; }
+button.btn-ok { background: var(--ok); }
+button.btn-bad { background: var(--bad); }
+button.btn-ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
 .hint { color: var(--mute); font-size:13px; margin:12px 0 0; min-height:20px; }
 table { width:100%; border-collapse: collapse; font-size:14px; }
-td { padding:6px 0; border-bottom:1px solid var(--line); }
+th, td { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; }
 td.k { color: var(--mute); }
 td.v { text-align:right; font-variant-numeric: tabular-nums; }
 ul { margin:0; padding-left:20px; }
@@ -41,13 +46,49 @@ li { margin:4px 0; }
 .fail { color: var(--bad); }
 .mute { color: var(--mute); font-size:13px; }
 a { color: var(--accent); }
+.badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
+         border:1px solid var(--line); color:var(--mute); vertical-align:middle; }
+.badge.ok { color:var(--ok); border-color:var(--ok); }
+.badge.bad { color:var(--bad); border-color:var(--bad); }
+.badge.accent { color:var(--accent); border-color:var(--accent); }
+.tabs { display:flex; gap:8px; border-bottom:1px solid var(--line); margin-bottom:20px; flex-wrap:wrap; }
+.tab-btn { margin-top:0; padding:9px 16px; border:1px solid transparent; border-bottom:0;
+           border-radius:8px 8px 0 0; background:transparent; color:var(--mute); font-size:14px; }
+.tab-btn.active { background:var(--card); color:var(--fg); border-color:var(--line); font-weight:600; }
+.toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+.actions-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+.proposal-item { border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:12px; }
+.proposal-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+.slot-item { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+             padding:8px 10px; border:1px solid var(--line); border-radius:6px; margin-bottom:8px; }
+.sse-log { max-height:280px; overflow:auto; border:1px solid var(--line); border-radius:6px;
+           padding:10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; }
+.sse-entry { padding:4px 0; border-bottom:1px dashed var(--line); white-space:pre-wrap; word-break:break-word; }
+.tool-item { border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:8px; }
+.tool-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.asset-links { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:13px; }
+.cli-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+           border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; }
+.cli-row code { font-size:12px; word-break:break-all; }
 </style>
 </head>
 <body>
 <main>
-<h1>光枢 / OptiFlow</h1>
-<p class="sub">说一个目标，平台调软件给结果。目前接上的是 DIALux 文件层（产 STF，不驱动真机）。</p>
+<div class="header-row">
+  <div>
+    <h1>光枢 / OptiFlow</h1>
+    <p class="sub">说一个目标，平台调软件给结果。目前接上的是 DIALux 文件层（产 STF，不驱动真机）。</p>
+  </div>
+  <span id="sseStatus" class="badge">SSE 连接中…</span>
+</div>
 
+<nav class="tabs" role="tablist" aria-label="功能分页">
+  <button type="button" class="tab-btn active" data-tab="workbench" role="tab" aria-selected="true">设计工作台</button>
+  <button type="button" class="tab-btn" data-tab="collab" role="tab" aria-selected="false">实时流 &amp; 提案队列</button>
+  <button type="button" class="tab-btn" data-tab="ai" role="tab" aria-selected="false">AI 接入与调试</button>
+</nav>
+
+<div id="tab-workbench" class="tab-panel">
 <section class="card">
   <h2>1. 导入 CAD 图纸</h2>
   <p class="mute">选一个 DXF 文件，平台自动解析房间与家具，并做完整性检查。确认无误后带入下一步；不导入就直接用下面的参数也可以。</p>
@@ -110,6 +151,77 @@ a { color: var(--accent); }
   <h2>平台能做什么 / 做不到什么</h2>
   <div id="caps" class="mute">加载中…</div>
 </section>
+</div>
+
+<div id="tab-collab" class="tab-panel" hidden>
+<section class="card">
+  <div class="toolbar">
+    <h2 style="margin:0">槽位版本与撤销</h2>
+    <button type="button" id="refreshProposalsBtn" class="btn-sm btn-ghost">刷新队列</button>
+  </div>
+  <div id="slotList" class="mute">加载中…</div>
+</section>
+
+<section class="card">
+  <div class="toolbar">
+    <h2 style="margin:0">提案队列（PROPOSE_ONLY）</h2>
+    <span class="mute">只有本机浏览器持有 Cookie + CSRF 才能接受、拒绝或撤销。</span>
+  </div>
+  <p class="hint" id="proposalHint" style="margin-top:0;margin-bottom:10px"></p>
+  <div id="proposalList" class="mute">加载中…</div>
+</section>
+
+<section class="card">
+  <div class="toolbar">
+    <h2 style="margin:0">实时事件流（SSE）</h2>
+    <button type="button" id="clearSseBtn" class="btn-sm btn-ghost">清空显示</button>
+  </div>
+  <div id="sseLog" class="sse-log"><div class="mute">等待事件…</div></div>
+</section>
+</div>
+
+<div id="tab-ai" class="tab-panel" hidden>
+<section class="card">
+  <div class="toolbar">
+    <h2 style="margin:0">MCP 客户端配置（stdio）</h2>
+    <div class="actions-row" style="margin-top:0">
+      <button type="button" id="refreshAiConnectBtn" class="btn-sm btn-ghost">刷新</button>
+      <button type="button" id="copyMcpBtn" class="btn-sm">一键复制 JSON</button>
+    </div>
+  </div>
+  <pre id="mcpConfigPre">加载中…</pre>
+  <p class="hint" id="aiConnectHint"></p>
+</section>
+
+<section class="card">
+  <h2>精简 CLI 示例</h2>
+  <div id="cliExamples" class="mute">加载中…</div>
+</section>
+
+<section class="card">
+  <div class="toolbar">
+    <h2 style="margin:0">工具 Schema 浏览（动态发现）</h2>
+    <span id="toolCount" class="badge">0 个工具</span>
+  </div>
+  <input id="toolSearch" type="search" placeholder="按工具名、分组或说明搜索…">
+  <div id="toolList" style="margin-top:12px" class="mute">加载中…</div>
+</section>
+
+<section class="card">
+  <h2>直接调用测试（/api/commands/call）</h2>
+  <p class="mute">只读命令可直接调用；写操作/高成本命令需要当前浏览器的人类审批凭证。</p>
+  <label>命令 ID<input id="cmdCallName" type="text" placeholder="例如 service.capabilities" value="service.capabilities"></label>
+  <label style="margin-top:10px">参数 JSON<textarea id="cmdCallParams" rows="4">{}</textarea></label>
+  <button type="button" id="cmdCallBtn">直接调用测试</button>
+  <p class="hint" id="cmdCallHint"></p>
+  <pre id="cmdCallOut" hidden></pre>
+</section>
+
+<section class="card">
+  <h2>SKILL.md（Agent 接入指南）</h2>
+  <pre id="skillMdPre">加载中…</pre>
+</section>
+</div>
 </main>
 
 <script>
@@ -118,7 +230,52 @@ var num = function (id) { return parseFloat(byId(id).value); };
 var esc = function (s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 };
+var escAttr = function (s) {
+  return esc(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+};
 
+function apiFetch(url, opts) {
+  var options = opts ? Object.assign({}, opts) : {};
+  var headers = new Headers(options.headers || {});
+  if (window.__OPTIFLOW_HUMAN_TOKEN__) {
+    headers.set("X-OptiFlow-Human-Token", window.__OPTIFLOW_HUMAN_TOKEN__);
+  }
+  options.headers = headers;
+  if (!options.credentials) {
+    options.credentials = "same-origin";
+  }
+  return fetch(url, options);
+}
+
+/* -------------------------------------------------- 分页切换 */
+var aiConnectLoaded = false;
+function switchTab(tabName) {
+  var btns = document.querySelectorAll(".tab-btn");
+  var panels = document.querySelectorAll(".tab-panel");
+  for (var i = 0; i < btns.length; i++) {
+    var active = btns[i].getAttribute("data-tab") === tabName;
+    btns[i].classList.toggle("active", active);
+    btns[i].setAttribute("aria-selected", active ? "true" : "false");
+  }
+  for (var j = 0; j < panels.length; j++) {
+    panels[j].hidden = panels[j].id !== ("tab-" + tabName);
+  }
+  if (tabName === "collab") {
+    loadProposals();
+  } else if (tabName === "ai" && !aiConnectLoaded) {
+    loadAiConnect();
+  }
+}
+(function bindTabs() {
+  var btns = document.querySelectorAll(".tab-btn");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].onclick = function () {
+      switchTab(this.getAttribute("data-tab"));
+    };
+  }
+})();
+
+/* -------------------------------------------------- 原有工作台逻辑 */
 function taskFromIR(ir) {
   // 用导入的 CAD 真实轮廓建模：房间多边形直接进 task.spaces，不再退回外接矩形。
   var spaces = [];
@@ -420,6 +577,424 @@ fetch("/capabilities").then(function (r) { return r.json(); }).then(function (pa
   }
   byId("caps").innerHTML = html;
 });
+
+/* -------------------------------------------------- Tab 2: SSE & 提案队列 */
+var sseEntries = [];
+function setSseStatus(text, cls) {
+  var el = byId("sseStatus");
+  el.textContent = text;
+  el.className = "badge" + (cls ? (" " + cls) : "");
+}
+
+function appendSseEvent(eventType, rawData) {
+  var parsed = null;
+  try { parsed = JSON.parse(rawData); } catch (e) { parsed = null; }
+  var line = "";
+  if (parsed && typeof parsed === "object") {
+    line = "[#" + (parsed.seq || "?") + "] " + (parsed.type || eventType) +
+           (parsed.run_id ? (" (" + parsed.run_id + ")") : "") +
+           " " + JSON.stringify(parsed.payload || {});
+  } else {
+    line = "[" + eventType + "] " + String(rawData || "");
+  }
+  sseEntries.unshift(line);
+  if (sseEntries.length > 200) { sseEntries.length = 200; }
+  var log = byId("sseLog");
+  var html = "";
+  for (var i = 0; i < sseEntries.length; i++) {
+    html += "<div class='sse-entry'>" + esc(sseEntries[i]) + "</div>";
+  }
+  log.innerHTML = html || "<div class='mute'>等待事件…</div>";
+}
+
+byId("clearSseBtn").onclick = function () {
+  sseEntries = [];
+  byId("sseLog").innerHTML = "<div class='mute'>已清空，等待新事件…</div>";
+};
+
+var sseSource = null;
+function startSse() {
+  if (typeof EventSource === "undefined") {
+    setSseStatus("浏览器不支持 SSE", "bad");
+    return;
+  }
+  try {
+    sseSource = new EventSource("/api/events");
+  } catch (e) {
+    setSseStatus("SSE 未连接", "bad");
+    return;
+  }
+  sseSource.onopen = function () {
+    setSseStatus("SSE 已连接", "ok");
+  };
+  sseSource.onerror = function () {
+    setSseStatus("SSE 重连中…", "bad");
+  };
+  sseSource.onmessage = function (ev) {
+    appendSseEvent("message", ev.data);
+  };
+  var knownEvents = [
+    "proposal.created", "proposal.accepted", "proposal.rejected", "proposal.undone",
+    "job.submitted", "job.completed", "job.cancelled",
+    "workflow.created", "workflow.stage", "workflow.status", "workflow.receipt"
+  ];
+  for (var i = 0; i < knownEvents.length; i++) {
+    (function (evName) {
+      sseSource.addEventListener(evName, function (ev) {
+        appendSseEvent(evName, ev.data);
+        if (evName.indexOf("proposal.") === 0) {
+          loadProposals();
+        }
+      });
+    })(knownEvents[i]);
+  }
+}
+
+function fmtVal(v) {
+  if (v === null || v === undefined) { return "—"; }
+  if (typeof v === "object") { return JSON.stringify(v); }
+  return String(v);
+}
+
+function renderDiffTable(p) {
+  var rows = "";
+  var i;
+  var diff = Array.isArray(p.diff) ? p.diff : [];
+  for (i = 0; i < diff.length; i++) {
+    var d = diff[i] || {};
+    rows += "<tr><td class='k'>" + esc(d.field || d.key || d.action || "字段") + "</td>" +
+            "<td>" + esc(fmtVal(d.before !== undefined ? d.before : d.old)) + "</td>" +
+            "<td>" + esc(fmtVal(d.after !== undefined ? d.after : d.new)) + "</td></tr>";
+  }
+  var patch = (p.patch && typeof p.patch === "object") ? p.patch : {};
+  var pKeys = Object.keys(patch);
+  for (i = 0; i < pKeys.length; i++) {
+    rows += "<tr><td class='k'>patch." + esc(pKeys[i]) + "</td><td>—</td><td>" +
+            esc(fmtVal(patch[pKeys[i]])) + "</td></tr>";
+  }
+  if (p.metrics_diff && typeof p.metrics_diff === "object") {
+    var mKeys = Object.keys(p.metrics_diff);
+    for (i = 0; i < mKeys.length; i++) {
+      rows += "<tr><td class='k'>metric." + esc(mKeys[i]) + "</td><td colspan='2'>" +
+              esc(fmtVal(p.metrics_diff[mKeys[i]])) + "</td></tr>";
+    }
+  }
+  if (!rows) {
+    return "<div class='mute'>无结构化 diff</div>";
+  }
+  return "<table><thead><tr><th>字段</th><th>变更前</th><th>变更后</th></tr></thead><tbody>" +
+         rows + "</tbody></table>";
+}
+
+function renderAssetLinks(p) {
+  var assets = Array.isArray(p.assets) ? p.assets : [];
+  if (!assets.length) { return ""; }
+  var out = "<div class='asset-links'>";
+  for (var i = 0; i < assets.length; i++) {
+    var a = assets[i] || {};
+    var key = a.key || a.name || ("asset-" + i);
+    var rid = a.run_id || p.run_id || "";
+    var label = a.label || key;
+    if (rid && a.key) {
+      var url = "/api/runs/" + encodeURIComponent(rid) + "/assets/" + encodeURIComponent(a.key);
+      out += "<a href='" + escAttr(url) + "' target='_blank' rel='noopener'>查看资产：" + esc(label) + "</a>";
+    } else {
+      out += "<span class='badge'>" + esc(label) + "</span>";
+    }
+  }
+  out += "</div>";
+  return out;
+}
+
+function loadProposals() {
+  apiFetch("/api/proposals").then(function (r) {
+    return r.json().then(function (body) {
+      if (!r.ok) { throw new Error(body.error || ("HTTP " + r.status)); }
+      return body;
+    });
+  }).then(function (data) {
+    var slots = Array.isArray(data.slots) ? data.slots : [];
+    var props = Array.isArray(data.proposals) ? data.proposals : [];
+
+    var slotHtml = "";
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      var canUndo = Array.isArray(s.history) && s.history.length > 0;
+      slotHtml += "<div class='slot-item'><div><span class='badge accent'>" +
+                  esc(s.slot_key) + "</span> <span class='badge'>" +
+                  esc(s.rev_label || ("r" + (s.rev || 0))) + "</span> " +
+                  "<span class='mute'>" + esc(JSON.stringify(s.official_state || {})) +
+                  "</span></div>" +
+                  (canUndo
+                    ? ("<button type='button' class='btn-sm btn-ghost' data-undo-slot='" +
+                       escAttr(s.slot_key) + "'>撤销至上一版</button>")
+                    : "<span class='mute'>无可撤销历史</span>") +
+                  "</div>";
+    }
+    byId("slotList").innerHTML = slotHtml || "<div class='mute'>暂无槽位记录</div>";
+
+    var undoBtns = document.querySelectorAll("[data-undo-slot]");
+    for (var u = 0; u < undoBtns.length; u++) {
+      undoBtns[u].onclick = function () {
+        undoSlot(this.getAttribute("data-undo-slot"));
+      };
+    }
+
+    var pHtml = "";
+    for (var j = props.length - 1; j >= 0; j--) {
+      var p = props[j];
+      var st = p.status || "pending";
+      var stCls = st === "accepted" ? "ok" : (st === "rejected" || st === "stale" ? "bad" : "");
+      pHtml += "<div class='proposal-item'>" +
+               "<div class='proposal-head'>" +
+               "<span class='badge accent'>" + esc(p.slot_key || "") + "</span>" +
+               "<span class='badge'>" + esc(p.base_rev_label || ("r" + (p.base_rev || 0))) + "</span>" +
+               "<span class='badge " + stCls + "'>" + esc(st) + "</span>" +
+               "<b>" + esc(p.title || p.proposal_id) + "</b>" +
+               "<span class='mute'>" + esc(p.source || "") + "</span>" +
+               "</div>" +
+               (p.summary ? ("<p class='mute' style='margin:4px 0 8px'>" + esc(p.summary) + "</p>") : "") +
+               renderDiffTable(p) +
+               renderAssetLinks(p);
+      if (st === "pending") {
+        pHtml += "<div class='actions-row'>" +
+                 "<button type='button' class='btn-sm btn-ok' data-accept-id='" + escAttr(p.proposal_id) +
+                 "' data-base-rev='" + escAttr(p.base_rev) + "'>接受并推进版本</button>" +
+                 "<button type='button' class='btn-sm btn-bad' data-reject-id='" + escAttr(p.proposal_id) + "'>拒绝</button>" +
+                 "</div>";
+      }
+      pHtml += "</div>";
+    }
+    byId("proposalList").innerHTML = pHtml || "<div class='mute'>暂无提案</div>";
+
+    var accBtns = document.querySelectorAll("[data-accept-id]");
+    for (var a = 0; a < accBtns.length; a++) {
+      accBtns[a].onclick = function () {
+        acceptProposal(
+          this.getAttribute("data-accept-id"),
+          parseInt(this.getAttribute("data-base-rev"), 10)
+        );
+      };
+    }
+    var rejBtns = document.querySelectorAll("[data-reject-id]");
+    for (var k = 0; k < rejBtns.length; k++) {
+      rejBtns[k].onclick = function () {
+        rejectProposal(this.getAttribute("data-reject-id"));
+      };
+    }
+  }).catch(function (err) {
+    byId("proposalHint").textContent = "加载提案失败：" + err.message;
+  });
+}
+
+function acceptProposal(id, baseRev) {
+  byId("proposalHint").textContent = "正在接受提案 " + id + "…";
+  var body = {};
+  if (!isNaN(baseRev)) { body.expected_base_rev = baseRev; }
+  apiFetch("/api/proposals/" + encodeURIComponent(id) + "/accept", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  }).then(function (r) {
+    return r.json().then(function (payload) {
+      if (!r.ok) {
+        var msg = payload.error || ("HTTP " + r.status);
+        if (payload.code === "STALE_CONFLICT") {
+          msg = "版本冲突（STALE_CONFLICT）：" + msg;
+        }
+        throw new Error(msg);
+      }
+      return payload;
+    });
+  }).then(function (res) {
+    byId("proposalHint").textContent = "已接受提案 " + id + "，槽位 " +
+      res.slot.slot_key + " 已推进至 " + res.new_rev_label + "。";
+    loadProposals();
+  }).catch(function (err) {
+    byId("proposalHint").textContent = err.message;
+    loadProposals();
+  });
+}
+
+function rejectProposal(id) {
+  byId("proposalHint").textContent = "正在拒绝提案 " + id + "…";
+  apiFetch("/api/proposals/" + encodeURIComponent(id) + "/reject", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({})
+  }).then(function (r) {
+    return r.json().then(function (payload) {
+      if (!r.ok) { throw new Error(payload.error || ("HTTP " + r.status)); }
+      return payload;
+    });
+  }).then(function () {
+    byId("proposalHint").textContent = "已拒绝提案 " + id + "。";
+    loadProposals();
+  }).catch(function (err) {
+    byId("proposalHint").textContent = err.message;
+  });
+}
+
+function undoSlot(slotKey) {
+  byId("proposalHint").textContent = "正在撤销槽位 " + slotKey + "…";
+  apiFetch("/api/proposals/undo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slot_key: slotKey })
+  }).then(function (r) {
+    return r.json().then(function (payload) {
+      if (!r.ok) { throw new Error(payload.error || ("HTTP " + r.status)); }
+      return payload;
+    });
+  }).then(function (res) {
+    byId("proposalHint").textContent = "已撤销槽位 " + slotKey + "，当前版本 " + res.rev_label + "。";
+    loadProposals();
+  }).catch(function (err) {
+    byId("proposalHint").textContent = err.message;
+  });
+}
+
+byId("refreshProposalsBtn").onclick = loadProposals;
+
+/* -------------------------------------------------- Tab 3: AI 接入与调试 */
+var allTools = [];
+var latestMcpConfigText = "";
+
+function renderTools() {
+  var q = (byId("toolSearch").value || "").trim().toLowerCase();
+  var filtered = [];
+  for (var i = 0; i < allTools.length; i++) {
+    var t = allTools[i];
+    var hay = (
+      (t.name || "") + " " +
+      (t.group || "") + " " +
+      (t.description || "")
+    ).toLowerCase();
+    if (!q || hay.indexOf(q) !== -1) {
+      filtered.push(t);
+    }
+  }
+  byId("toolCount").textContent = filtered.length + " / " + allTools.length + " 个工具";
+  var html = "";
+  for (var j = 0; j < filtered.length; j++) {
+    var item = filtered[j];
+    var params = Array.isArray(item.params) ? item.params : [];
+    var paramDesc = "";
+    for (var k = 0; k < params.length; k++) {
+      var prm = params[k];
+      paramDesc += (k ? "、" : "") + esc(prm.name) + ":" + esc(prm.type) +
+                   (prm.required ? "*" : "");
+    }
+    html += "<div class='tool-item'>" +
+            "<div class='tool-head'>" +
+            "<div><b>" + esc(item.name) + "</b> " +
+            "<span class='badge'>" + esc(item.group || "core") + "</span> " +
+            (item.read_only
+              ? "<span class='badge ok'>只读</span>"
+              : "<span class='badge bad'>需人类审批</span>") +
+            "</div>" +
+            "<button type='button' class='btn-sm btn-ghost' data-fill-cmd='" +
+            escAttr(item.name) + "'>填入调试器</button>" +
+            "</div>" +
+            (item.description ? ("<div class='mute' style='margin-top:4px'>" + esc(item.description) + "</div>") : "") +
+            (paramDesc ? ("<div class='mute' style='margin-top:4px'>参数：" + paramDesc + "</div>") : "") +
+            "</div>";
+  }
+  byId("toolList").innerHTML = html || "<div class='mute'>没有匹配的工具</div>";
+  var fillBtns = document.querySelectorAll("[data-fill-cmd]");
+  for (var b = 0; b < fillBtns.length; b++) {
+    fillBtns[b].onclick = function () {
+      var cid = this.getAttribute("data-fill-cmd");
+      byId("cmdCallName").value = cid;
+      byId("cmdCallName").scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+  }
+}
+
+function loadAiConnect() {
+  apiFetch("/api/ai-connect").then(function (r) {
+    return r.json().then(function (body) {
+      if (!r.ok) { throw new Error(body.error || ("HTTP " + r.status)); }
+      return body;
+    });
+  }).then(function (data) {
+    aiConnectLoaded = true;
+    latestMcpConfigText = JSON.stringify(data.mcp_config || {}, null, 2);
+    byId("mcpConfigPre").textContent = latestMcpConfigText;
+
+    var cli = data.cli_examples || {};
+    var cliKeys = Object.keys(cli);
+    var cliHtml = "";
+    for (var i = 0; i < cliKeys.length; i++) {
+      var k = cliKeys[i];
+      cliHtml += "<div class='cli-row'><div><span class='badge'>" + esc(k) +
+                 "</span> <code>" + esc(cli[k]) + "</code></div></div>";
+    }
+    byId("cliExamples").innerHTML = cliHtml || "<div class='mute'>无示例</div>";
+
+    allTools = (data.catalog && Array.isArray(data.catalog.tools)) ? data.catalog.tools : [];
+    renderTools();
+
+    byId("skillMdPre").textContent = data.skill_md || "";
+    byId("aiConnectHint").textContent = "已加载最新工具清单（" + allTools.length + " 个）。";
+  }).catch(function (err) {
+    byId("aiConnectHint").textContent = "加载 AI 接入信息失败：" + err.message;
+  });
+}
+
+byId("refreshAiConnectBtn").onclick = loadAiConnect;
+byId("toolSearch").oninput = renderTools;
+
+byId("copyMcpBtn").onclick = function () {
+  if (!latestMcpConfigText) { return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(latestMcpConfigText).then(function () {
+      byId("aiConnectHint").textContent = "已复制 MCP JSON 配置到剪贴板。";
+    }).catch(function () {
+      byId("aiConnectHint").textContent = "复制失败，请手动选中复制。";
+    });
+  } else {
+    byId("aiConnectHint").textContent = "当前环境不支持剪贴板 API，请手动选中复制。";
+  }
+};
+
+byId("cmdCallBtn").onclick = function () {
+  var cmd = byId("cmdCallName").value.trim();
+  if (!cmd) { byId("cmdCallHint").textContent = "先填写命令 ID。"; return; }
+  var params = {};
+  var rawParams = byId("cmdCallParams").value.trim();
+  if (rawParams) {
+    try { params = JSON.parse(rawParams); }
+    catch (err) {
+      byId("cmdCallHint").textContent = "参数不是合法 JSON：" + err.message;
+      return;
+    }
+  }
+  byId("cmdCallBtn").disabled = true;
+  byId("cmdCallHint").textContent = "正在调用 " + cmd + "…";
+  apiFetch("/api/commands/call", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command: cmd, params: params })
+  }).then(function (r) {
+    return r.json().then(function (body) {
+      return { ok: r.ok, status: r.status, body: body };
+    });
+  }).then(function (res) {
+    var out = byId("cmdCallOut");
+    out.textContent = JSON.stringify(res.body, null, 2);
+    out.hidden = false;
+    byId("cmdCallHint").textContent = res.ok
+      ? ("调用成功（HTTP " + res.status + "）")
+      : ("调用失败（HTTP " + res.status + "）：" + (res.body.error || ""));
+  }).catch(function (err) {
+    byId("cmdCallHint").textContent = "请求出错：" + err.message;
+  }).then(function () {
+    byId("cmdCallBtn").disabled = false;
+  });
+};
+
+startSse();
 </script>
 </body>
 </html>

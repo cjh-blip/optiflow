@@ -25,6 +25,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
 
+from .event_bus import EventBus
+from .run_assets import RunAssetStore
 from .run_manifest import (
     ManifestError,
     ManifestStore,
@@ -52,6 +54,8 @@ class WorkflowService:
                 "工作流需要业务根（state_root）：运行清单与产物必须有落点")
         self.state_root = Path(root)
         self.store = ManifestStore(self.state_root)
+        self.events = EventBus(self.state_root)
+        self.assets = RunAssetStore(self.state_root)
         self._lock = threading.RLock()
         self._cancel_events: Dict[str, threading.Event] = {}
         #: 启动时被认成中断的运行。不是清理，是认账。
@@ -90,6 +94,16 @@ class WorkflowService:
         )
         with self._lock:
             self.store.save(manifest)
+        self.events.emit(
+            "workflow.created",
+            {
+                "project_id": manifest.project_id,
+                "stage": manifest.stage.value,
+                "status": manifest.status.value,
+                "input_fingerprint": manifest.input_fingerprint,
+            },
+            run_id=manifest.run_id,
+        )
         return manifest
 
     def record_action(
@@ -297,18 +311,34 @@ class WorkflowService:
                             evo_path: Optional[str | Path] = None,
                             note: str = "") -> Dict[str, Any]:
         """记录 DIALux 实算结果。``evo_path`` 给最终工程，与 PDF 一起登记同源。"""
+        pending: List[tuple[str, Dict[str, Any]]] = []
+        caught_exc: Optional[QuantityMismatch] = None
+        result: Optional[Dict[str, Any]] = None
         with self._lock:
             manifest = self.store.load(run_id)
+            prev_stage = manifest.stage
+            prev_status = manifest.status
+            prev_receipt_count = len(manifest.receipts)
             try:
                 manifest.record_real_results(
                     actual_count=actual_count, metrics=metrics,
                     report_path=report_path, evo_path=evo_path, note=note)
-            except QuantityMismatch:
+            except QuantityMismatch as exc:
                 # 失败也是结果：先把 failed 状态落盘，再把异常交给调用方。
                 self.store.save(manifest)
-                raise
-            self.store.save(manifest)
-            return manifest.to_dict()
+                pending = self._collect_mutation_events(
+                    prev_stage, prev_status, prev_receipt_count, manifest)
+                caught_exc = exc
+            else:
+                self.store.save(manifest)
+                pending = self._collect_mutation_events(
+                    prev_stage, prev_status, prev_receipt_count, manifest)
+                result = manifest.to_dict()
+        self._emit_events(run_id, pending)
+        if caught_exc is not None:
+            raise caught_exc
+        assert result is not None
+        return result
 
     def deliver(self, run_id: str, note: str = "") -> Dict[str, Any]:
         def apply(manifest: RunManifest) -> None:
@@ -462,14 +492,67 @@ class WorkflowService:
         return path
 
     # ------------------------------------------------------------ 内部
+    @staticmethod
+    def _collect_mutation_events(
+        prev_stage: WorkflowStage,
+        prev_status: Any,
+        prev_receipt_count: int,
+        manifest: RunManifest,
+    ) -> List[tuple[str, Dict[str, Any]]]:
+        pending: List[tuple[str, Dict[str, Any]]] = []
+        if manifest.stage != prev_stage:
+            pending.append((
+                "workflow.stage",
+                {
+                    "from": prev_stage.value,
+                    "to": manifest.stage.value,
+                    "stage": manifest.stage.value,
+                    "status": manifest.status.value,
+                },
+            ))
+        if manifest.status != prev_status:
+            pending.append((
+                "workflow.status",
+                {
+                    "from": prev_status.value,
+                    "to": manifest.status.value,
+                    "stage": manifest.stage.value,
+                    "status": manifest.status.value,
+                    "error": manifest.error,
+                },
+            ))
+        for receipt in manifest.receipts[prev_receipt_count:]:
+            pending.append((
+                "workflow.receipt",
+                {
+                    "action": receipt.action,
+                    "ok": receipt.ok,
+                    "detail": receipt.detail,
+                    "raw": dict(receipt.raw),
+                    "at": receipt.at.isoformat(),
+                },
+            ))
+        return pending
+
+    def _emit_events(self, run_id: str,
+                     pending: List[tuple[str, Dict[str, Any]]]) -> None:
+        for event_type, payload in pending:
+            self.events.emit(event_type, payload, run_id=run_id)
+
     def _mutate(self, run_id: str,
                 fn: Callable[[RunManifest], Any]) -> RunManifest:
         """读最新清单 → 改 → 原子写。所有状态变更都走这里，避免两处各写半份。"""
         with self._lock:
             manifest = self.store.load(run_id)
+            prev_stage = manifest.stage
+            prev_status = manifest.status
+            prev_receipt_count = len(manifest.receipts)
             fn(manifest)
             self.store.save(manifest)
-            return manifest
+            pending = self._collect_mutation_events(
+                prev_stage, prev_status, prev_receipt_count, manifest)
+        self._emit_events(run_id, pending)
+        return manifest
 
 
 __all__ = ["WorkflowService"]
