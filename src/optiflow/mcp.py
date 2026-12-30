@@ -402,13 +402,26 @@ def _load_shell_actions() -> List[str]:
     if os.environ.get(PLATFORM_ONLY_ENV, "").strip().lower() in _TRUTHY:
         return []
 
+    import importlib.util
+
     here = Path(__file__).resolve()
-    shells = [here.parents[3]]                            # Windows 单仓：壳在仓根上一层
-    shells.append(here.parents[4] / "optiflow-app" / "standalone")  # Mac 拆分仓
-    env_shell = os.environ.get("GUANGSHU_SHELL")
-    if env_shell:
-        shells.append(Path(env_shell))
-    for shell in shells:
+    env_shells: List[Path] = []
+    for env_key in ("GUANGSHU_SHELL_DIR", "GUANGSHU_SHELL"):
+        env_shell = os.environ.get(env_key, "").strip()
+        if env_shell:
+            env_shells.append(Path(env_shell))
+
+    # Respect caller-provided sys.path/PYTHONPATH if app_commands is already resolvable
+    # unless an explicit env override (GUANGSHU_SHELL_DIR / GUANGSHU_SHELL) is set.
+    candidates: List[Path] = list(env_shells)
+    if not env_shells and importlib.util.find_spec("app_commands") is None:
+        candidates.extend([
+            here.parents[3],                                              # Windows 单仓：壳在仓根上一层
+            here.parents[4] / "optiflow-app" / "standalone",              # Mac 拆分仓
+            here.parents[4] / "homework" / "optiflow-app" / "standalone", # Windows 拆分仓 (D:\dev\OptiFlow → D:\homework\optiflow-app)
+            Path(r"D:\光枢\01_代码与主仓\主仓_optiflow-app\standalone"),   # 光枢统一门户联接
+        ])
+    for shell in candidates:
         if (shell / "app_commands.py").is_file():
             if str(shell) not in sys.path:
                 sys.path.insert(0, str(shell))

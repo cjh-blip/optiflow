@@ -21,6 +21,7 @@ E、**没有 U₀ 字段**——evo 不替计算点算均匀度，缺失绝不�
 from __future__ import annotations
 
 import math
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -494,14 +495,14 @@ def metrics_rows(pkg: Dict[str, Any],
     rows: List[Dict[str, Any]] = []
     for metric in _METRICS:
         value = _metric_value(pkg, metric)
-        rule = crit.get(metric["crit"]) or {}
+        rule = _effective_rule(pkg, crit, metric["crit"])
         rows.append({
             "key": metric["crit"],
             "label": metric["label"],
             "unit": metric["unit"],
             "value": value,
             "valueText": _fmt_metric_value(pkg, metric, value),
-            "threshold": (_crit_text(rule) or "—（标准未规定）") if rule else "—（标准未规定）",
+            "threshold": _fmt_rule_threshold(rule),
             "verdict": _judge(value, rule.get("op"), rule.get("value")),
             "source": f"{rule.get('standard', '')} {rule.get('table', '')}".strip() if rule else "",
             "evidence": _evidence(rule),
@@ -586,19 +587,93 @@ def _assumption_notes(pkg: Dict[str, Any]) -> List[str]:
     return notes
 
 
+def _pdf_fallback_rule(pkg: Dict[str, Any], metric_key: str) -> Dict[str, Any]:
+    """当未提供外部判据表时，回退读取 DIALux PDF 自带的工作面目标值并显式标注来源。"""
+    faces = _workplane_list(pkg)
+    if not faces:
+        return {}
+    ill = faces[0].get("illuminance") if isinstance(faces[0].get("illuminance"), dict) else {}
+    if metric_key == "illuminance_avg" and isinstance(ill.get("target_lx"), (int, float)):
+        return {
+            "metric": "illuminance_avg",
+            "op": ">=",
+            "value": float(ill["target_lx"]),
+            "unit": "lx",
+            "standard": "DIALux 预设",
+            "table": "",
+            "source_tag": "DIALux 预设",
+        }
+    if metric_key == "uniformity_u0" and isinstance(ill.get("target_u0"), (int, float)):
+        return {
+            "metric": "uniformity_u0",
+            "op": ">=",
+            "value": float(ill["target_u0"]),
+            "unit": "—",
+            "standard": "DIALux 预设",
+            "table": "",
+            "source_tag": "DIALux 预设",
+        }
+    return {}
+
+
+_NOMINAL_CCT_RE = re.compile(r"(?<!\d)(2700|3000|3500|4000|5000|5700|6000|6500)K?(?!\d)", re.IGNORECASE)
+
+
+def _ies_metadata_warnings(pkg: Dict[str, Any]) -> List[str]:
+    """交叉检查灯具型号标称色温与 PDF 读出 CCT / Ra 是否存在疑似默认回落偏差。"""
+    warnings: List[str] = []
+    cct = _dig(pkg, ("metrics_extra", "cct_k"))
+    ra = _dig(pkg, ("metrics_extra", "ra"))
+    if isinstance(cct, (int, float)):
+        for lum in pkg.get("luminaires") or []:
+            if not isinstance(lum, dict):
+                continue
+            model = str(lum.get("model") or "")
+            for m in _NOMINAL_CCT_RE.finditer(model):
+                nominal = int(m.group(1))
+                if abs(nominal - float(cct)) >= 500:
+                    warnings.append(
+                        f"灯具型号 `{model}` 标称色温约为 {nominal} K，但 PDF 报表读出 {_fmt_num(cct, 'K')}"
+                        "（可能因 IES 缺失色温扩展字段导致 DIALux 回落默认值）。"
+                    )
+                    break
+    if isinstance(ra, (int, float)) and abs(float(ra) - 100.0) < 1e-6:
+        warnings.append(
+            "PDF 报表读出 Ra=100（常见于由 LDT 转换且缺失显色指数标签的 IES 文件，DIALux 默认填 100，请以厂商规格书核实）。"
+        )
+    return warnings
+
+
+def _effective_rule(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]], metric_key: str) -> Dict[str, Any]:
+    rule = crit.get(metric_key) or {}
+    if rule:
+        return rule
+    return _pdf_fallback_rule(pkg, metric_key)
+
+
+def _fmt_rule_threshold(rule: Dict[str, Any]) -> str:
+    if not rule:
+        return "—（标准未规定）"
+    txt = _crit_text(rule) or "—（标准未规定）"
+    tag = str(rule.get("source_tag") or "").strip()
+    if tag and txt != "—（标准未规定）":
+        return f"{txt}（{tag}）"
+    return txt
+
+
 def _metric_table(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]],
                   metrics: Sequence[Dict[str, Any]], value_header: str) -> List[str]:
     """六项指标的 markdown 表（行序＝ ``metrics`` 给的顺序）。"""
     out = [f"| 指标 | {value_header} | 判据阈值 | 判定 |", "|---|---:|---:|---|"]
     for metric in metrics:
         value = _metric_value(pkg, metric)
-        rule = crit.get(metric["crit"]) or {}
+        rule = _effective_rule(pkg, crit, metric["crit"])
         # 无判据时写「—（标准未规定）」，与 JS 侧 metrics.js 逐字一致（
         # 2026-10-13 由跨语言一致性断言抓出：原先这里写「—」，两侧措辞不同）。
-        threshold = _crit_text(rule) if rule else "—（标准未规定）"
+        threshold = _fmt_rule_threshold(rule)
         out.append(
             f"| {metric['label']} | {_fmt_metric_value(pkg, metric, value)} "
-            f"| {threshold or '—（标准未规定）'} | {_judge(value, rule.get('op'), rule.get('value'))} |"
+            f"| {threshold} | {_judge(value, rule.get('op'), rule.get('value'))} |"
         )
     return out
 
@@ -669,6 +744,11 @@ def _effect_block(pkg: Dict[str, Any], crit: Dict[str, Dict[str, Any]]) -> str:
     if ugr_line:
         lines.append("")
         lines.append(ugr_line)
+    ies_warns = _ies_metadata_warnings(pkg)
+    if ies_warns:
+        lines.append("")
+        for w in ies_warns:
+            lines.append(f"> ⚠ 元数据提示：{w}")
     if multi:
         bits: List[str] = []
         for i, face in enumerate(faces, start=1):
