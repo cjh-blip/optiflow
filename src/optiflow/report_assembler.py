@@ -410,23 +410,45 @@ def _evidence(rule: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 def _workplane_row_data(pkg: Dict[str, Any],
                         crit: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """每个工作面一行：自己的 Ē 与 U₀、各自的判据与判定。"""
-    lux = crit.get("illuminance_avg") or {}
-    u0 = crit.get("uniformity_u0") or {}
+    """每个工作面一行：自己的 Ē 与 U₀、各自的判据与判定（缺外部判据时回退该面自带预设目标）。"""
+    lux_ext = crit.get("illuminance_avg") or {}
+    u0_ext = crit.get("uniformity_u0") or {}
     rows: List[Dict[str, Any]] = []
     for i, face in enumerate(_workplane_list(pkg), start=1):
         ill = face.get("illuminance") if isinstance(face.get("illuminance"), dict) else {}
         avg, u = ill.get("avg_lx"), ill.get("uniformity_u0")
+        lux = lux_ext or (
+            {
+                "metric": "illuminance_avg",
+                "op": ">=",
+                "value": float(ill["target_lx"]),
+                "unit": "lx",
+                "source_tag": "DIALux 预设",
+            }
+            if _valid_pos_num(ill.get("target_lx"))
+            else {}
+        )
+        u0 = u0_ext or (
+            {
+                "metric": "uniformity_u0",
+                "op": ">=",
+                "value": float(ill["target_u0"]),
+                "unit": "—",
+                "source_tag": "DIALux 预设",
+            }
+            if _valid_pos_num(ill.get("target_u0"))
+            else {}
+        )
         rows.append({
             "name": _face_name(face, i),
             "judged": "surface",
             "avg_lx": avg,
             "avgText": _fmt_num(avg, "lx"),
-            "avgThreshold": _crit_text(lux) if lux else "—（标准未规定）",
+            "avgThreshold": _fmt_rule_threshold(lux),
             "avgVerdict": _judge(avg, lux.get("op"), lux.get("value")),
             "uniformity_u0": u,
             "u0Text": _fmt_num(u),
-            "u0Threshold": _crit_text(u0) if u0 else "—（标准未规定）",
+            "u0Threshold": _fmt_rule_threshold(u0),
             "u0Verdict": _judge(u, u0.get("op"), u0.get("value")),
         })
     return rows
@@ -587,36 +609,62 @@ def _assumption_notes(pkg: Dict[str, Any]) -> List[str]:
     return notes
 
 
+def _valid_pos_num(v: Any) -> bool:
+    import math
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and float(v) > 0
+
+
 def _pdf_fallback_rule(pkg: Dict[str, Any], metric_key: str) -> Dict[str, Any]:
-    """当未提供外部判据表时，回退读取 DIALux PDF 自带的工作面目标值并显式标注来源。"""
+    """当未提供外部判据表时，回退读取 DIALux PDF 自带的工作面目标值并显式标注来源。
+
+    多工作面时仅当所有含有效目标的面数值一致才返回房间级回退规则，避免误把首面阈值
+    套用到其他工作面。
+    """
     faces = _workplane_list(pkg)
     if not faces:
         return {}
-    ill = faces[0].get("illuminance") if isinstance(faces[0].get("illuminance"), dict) else {}
-    if metric_key == "illuminance_avg" and isinstance(ill.get("target_lx"), (int, float)):
-        return {
-            "metric": "illuminance_avg",
-            "op": ">=",
-            "value": float(ill["target_lx"]),
-            "unit": "lx",
-            "standard": "DIALux 预设",
-            "table": "",
-            "source_tag": "DIALux 预设",
-        }
-    if metric_key == "uniformity_u0" and isinstance(ill.get("target_u0"), (int, float)):
-        return {
-            "metric": "uniformity_u0",
-            "op": ">=",
-            "value": float(ill["target_u0"]),
-            "unit": "—",
-            "standard": "DIALux 预设",
-            "table": "",
-            "source_tag": "DIALux 预设",
-        }
-    return {}
+    field = "target_lx" if metric_key == "illuminance_avg" else ("target_u0" if metric_key == "uniformity_u0" else "")
+    if not field:
+        return {}
+    vals: List[float] = []
+    for face in faces:
+        ill = face.get("illuminance") if isinstance(face.get("illuminance"), dict) else {}
+        raw = ill.get(field)
+        if _valid_pos_num(raw):
+            vals.append(float(raw))
+    if not vals:
+        return {}
+    if len(faces) > 1 and any(abs(v - vals[0]) > 1e-6 for v in vals[1:]):
+        return {}
+    return {
+        "metric": metric_key,
+        "op": ">=",
+        "value": vals[0],
+        "unit": "lx" if field == "target_lx" else "—",
+        "standard": "DIALux 预设",
+        "table": "",
+        "source_tag": "DIALux 预设",
+    }
 
 
-_NOMINAL_CCT_RE = re.compile(r"(?<!\d)(2700|3000|3500|4000|5000|5700|6000|6500)K?(?!\d)", re.IGNORECASE)
+_TW_RANGE_RE = re.compile(r"(?<!\d)(2700|3000|3500|4000|5000|5700|6000|6500)\s*[-~～]\s*(2700|3000|3500|4000|5000|5700|6000|6500)\s*K?(?!\d)", re.IGNORECASE)
+_EXPLICIT_CCT_RE = re.compile(r"(?<!\d)(2700|3000|3500|4000|5000|5700|6000|6500)\s*K(?![a-z0-9])", re.IGNORECASE)
+_BARE_CCT_RE = re.compile(r"(?:^|[-_\s/])(2700|3000|3500|4000|5000|5700|6000|6500)(?=$|[-_\s/])", re.IGNORECASE)
+_NON_CCT_NEXT_RE = re.compile(r"^\s*[-_\s]*(?:lm|lumen|h|hr|hrs|w|mm|ip\d*)\b", re.IGNORECASE)
+
+
+def _extract_nominal_cct(model: str) -> Optional[int]:
+    if not model or _TW_RANGE_RE.search(model):
+        return None
+    m_exp = _EXPLICIT_CCT_RE.search(model)
+    if m_exp:
+        return int(m_exp.group(1))
+    for m in _BARE_CCT_RE.finditer(model):
+        tail = model[m.end():]
+        if _NON_CCT_NEXT_RE.match(tail):
+            continue
+        return int(m.group(1))
+    return None
 
 
 def _ies_metadata_warnings(pkg: Dict[str, Any]) -> List[str]:
@@ -624,20 +672,18 @@ def _ies_metadata_warnings(pkg: Dict[str, Any]) -> List[str]:
     warnings: List[str] = []
     cct = _dig(pkg, ("metrics_extra", "cct_k"))
     ra = _dig(pkg, ("metrics_extra", "ra"))
-    if isinstance(cct, (int, float)):
+    if _valid_pos_num(cct):
         for lum in pkg.get("luminaires") or []:
             if not isinstance(lum, dict):
                 continue
             model = str(lum.get("model") or "")
-            for m in _NOMINAL_CCT_RE.finditer(model):
-                nominal = int(m.group(1))
-                if abs(nominal - float(cct)) >= 500:
-                    warnings.append(
-                        f"灯具型号 `{model}` 标称色温约为 {nominal} K，但 PDF 报表读出 {_fmt_num(cct, 'K')}"
-                        "（可能因 IES 缺失色温扩展字段导致 DIALux 回落默认值）。"
-                    )
-                    break
-    if isinstance(ra, (int, float)) and abs(float(ra) - 100.0) < 1e-6:
+            nominal = _extract_nominal_cct(model)
+            if nominal is not None and abs(nominal - float(cct)) >= 500:
+                warnings.append(
+                    f"灯具型号 `{model}` 标称色温约为 {nominal} K，但 PDF 报表读出 {_fmt_num(cct, 'K')}"
+                    "（可能因 IES 缺失色温扩展字段导致 DIALux 回落默认值）。"
+                )
+    if _valid_pos_num(ra) and abs(float(ra) - 100.0) < 1e-6:
         warnings.append(
             "PDF 报表读出 Ra=100（常见于由 LDT 转换且缺失显色指数标签的 IES 文件，DIALux 默认填 100，请以厂商规格书核实）。"
         )
@@ -839,10 +885,24 @@ def _quote_lines(rules: Sequence[Dict[str, Any]]) -> List[str]:
     return lines
 
 
-def _standard_block(crit: Dict[str, Dict[str, Any]], criteria_raw: Optional[Dict[str, Any]]) -> str:
+def _standard_block(
+    crit: Dict[str, Dict[str, Any]],
+    criteria_raw: Optional[Dict[str, Any]],
+    pkg: Optional[Dict[str, Any]] = None,
+) -> str:
     lines = [_block_header("4. 对标国标"), ""]
     if not crit:
-        lines.append("> 未取证：未提供判据表。")
+        has_pdf_target = False
+        if isinstance(pkg, dict):
+            has_pdf_target = any(
+                _valid_pos_num(((f.get("illuminance") or {}).get("target_lx")))
+                or _valid_pos_num(((f.get("illuminance") or {}).get("target_u0")))
+                for f in _workplane_list(pkg)
+            )
+        if has_pdf_target:
+            lines.append("> 未提供外部国标判据表（第 2 节已按 DIALux PDF 预设目标值标示参考判定）。")
+        else:
+            lines.append("> 未取证：未提供判据表。")
         return "\n".join(lines)
     lines.append("| 指标 | 阈值 | 出处 |")
     lines.append("|---|---:|---|")
@@ -985,7 +1045,7 @@ def assemble_report(
     lines.append("")
     lines.append("---")
     lines.append("")
-    lines.append(_standard_block(crit, criteria))
+    lines.append(_standard_block(crit, criteria, package))
     lines.append("")
     lines.append("---")
     lines.append("")

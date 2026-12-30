@@ -3,6 +3,16 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.15.1 (2026-12-30)
+- **纯标准库 MCP stdio 回落与打包态 `ai_connect`（`src/optiflow/mcp.py`、`src/optiflow/ai_connect.py`）**：
+  - 未安装 `mcp` / `anyio`（如独立打包 `GuangshuBackend.exe`）时自动回落至纯标准库 JSON-RPC 2.0 stdio 循环，完整支持 `initialize` / `ping` / `tools/list` / `tools/call`；
+  - `ai_connect` 在打包态自动生成 `guangshu.cmd mcp --transport stdio` / `guangshu.cmd describe` 等可执行配置，不再输出不可用的 `GuangshuBackend.exe -m optiflow.mcp`；
+  - 移除硬编码开发机路径、防护浅路径 `IndexError`、严格遵循显式 `GUANGSHU_SHELL_DIR`、修复假值非字典参数绕过校验及 `code` 保护。
+- **家具目录、报告组装、提案差异与 LLM 预设加固（`furniture_catalog.py`、`report_assembler.py`、`proposals.py`、`llm_client.py`）**：
+  - 办公桌排除工业 `Werkbaenke`（仅在显式工作台关键词时启用），保留显式高度并修复 `dims_m[2]=0` 遮蔽与空目录异常，仅对正交对称桌做 90° 本地轴对齐（不篡改沙发/椅子/柜子显式朝向与非正交角度）；
+  - 报告组装器收紧标称色温识别（消除流明/寿命/IP/双色温误报），防护 `bool`/`NaN` 目标值，补齐多工作面逐面 PDF 预设目标回退并对齐第 4 节说明；
+  - 提案冲突 diff 正确呈现标量↔字典变更、跳过空字典并修正 `forced_override` 与 `base_checksum` 口径；云端模型预设缺失 API key 时保持 `configured=False`。
+
 ## v1.15.0 (2026-12-30)
 - **LLM 预设配置表与照明工程术语表注入（`src/optiflow/llm_client.py`、`src/optiflow/assistant_chat.py`）**：
   - 新增 `LLM_PRESETS` 7 组预设（`magpie` 本地 Magpie 网关、`deepseek`、`qwen`、`openai`、`gemini`、`ollama`、`custom`）与 `get_llm_preset()`，`resolve_llm_config()` 支持按 `preset` 填充默认端点与模型，同时维持离线默认不外发与回环地址 `ProxyHandler({})` 清代理护栏；

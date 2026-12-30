@@ -195,7 +195,7 @@ def build_tool_error_payload(
         payload["code"] = str(code)
     if isinstance(extra, dict):
         for k, v in extra.items():
-            if k not in ("ok", "error"):
+            if k not in ("ok", "error", "code"):
                 payload[k] = v
     return payload
 
@@ -219,7 +219,7 @@ def format_tool_result_dict(
         if isinstance(payload, dict):
             normalized: Any = dict(payload)
             normalized["ok"] = False
-            if not normalized.get("error"):
+            if normalized.get("error") in (None, ""):
                 normalized["error"] = str(normalized.get("message") or "tool execution failed")
         else:
             normalized = build_tool_error_payload(str(payload))
@@ -273,8 +273,7 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
             ),
             is_error=True,
         )
-    args = arguments or {}
-    if not isinstance(args, dict):
+    if arguments is not None and not isinstance(arguments, dict):
         return _tool_result(
             build_tool_error_payload(
                 "arguments 必须是对象，且键名与 inputSchema 一致",
@@ -282,6 +281,7 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
             ),
             is_error=True,
         )
+    args = {} if arguments is None else arguments
     try:
         return _tool_result(call(name, args))
     except KeyError as exc:
@@ -348,30 +348,116 @@ async def _serve(server: Server, stdin_stream, stdout_stream) -> None:
         await server.run(read_stream, write_stream, init_options)
 
 
+def _run_stdio_stdlib(in_buffer: Any, out_buffer: Any) -> int:
+    """Pure-stdlib JSON-RPC 2.0 MCP stdio loop for frozen/minimal environments without mcp/anyio."""
+    def _write_msg(obj: Dict[str, Any]) -> None:
+        raw = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        out_buffer.write(raw)
+        out_buffer.flush()
+
+    reader = io.TextIOWrapper(in_buffer, encoding="utf-8", errors="replace")
+    for raw_line in reader:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError as exc:
+            _write_msg({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            })
+            continue
+        if not isinstance(msg, dict):
+            _write_msg({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request"},
+            })
+            continue
+        method = msg.get("method")
+        has_id = "id" in msg
+        req_id = msg.get("id")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+
+        if not has_id:
+            # Notifications (e.g. notifications/initialized) do not receive a response.
+            continue
+
+        if method == "initialize":
+            proto = str(params.get("protocolVersion") or "2024-11-05")
+            _write_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": proto,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                },
+            })
+        elif method == "ping":
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        elif method == "tools/list":
+            tools = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "inputSchema": t["inputSchema"],
+                }
+                for t in _public_tools()
+            ]
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
+        elif method == "tools/call":
+            tname = str(params.get("name") or "")
+            targs = params.get("arguments")
+            res = call_tool(tname, targs)
+            content_list = [
+                {"type": str(getattr(c, "type", "text")), "text": str(getattr(c, "text", ""))}
+                for c in (getattr(res, "content", None) or [])
+            ]
+            _write_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": content_list,
+                    "isError": bool(getattr(res, "isError", False)),
+                },
+            })
+        else:
+            _write_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            })
+    return 0
+
+
 def run_stdio() -> int:
     """起 stdio 服务。进程模型不变：一个客户端、子进程、stdout 只走协议。
 
-    stdout 的接管顺序很关键：先把 `sys.stdout.buffer` 抓在手里交给 SDK，再把
-    `sys.stdout` 指到 stderr。反过来做，SDK 拿到的就是 stderr，客户端一个字节都收不到。
+    stdout 的接管顺序很关键：先把 `sys.stdout.buffer` 抓在手里交给传输层，再把
+    `sys.stdout` 指到 stderr。反过来做，传输层拿到的就是 stderr，客户端一个字节都收不到。
+    未安装官方 `mcp` / `anyio` 时（如打包态 `GuangshuBackend.exe`），自动回落到纯标准库
+    JSON-RPC 2.0 stdio 循环。
     """
-    if not _HAS_MCP_SDK or anyio is None or stdio_server is None:
-        raise RuntimeError("运行 MCP stdio 服务端需要安装官方 mcp 与 anyio 依赖")
     out_buffer = getattr(sys.stdout, "buffer", None)
     in_buffer = getattr(sys.stdin, "buffer", None)
     if out_buffer is None or in_buffer is None:
         raise RuntimeError("stdio 传输需要真实的 stdin/stdout 管道；"
                            "被重定向成内存流时请走 build_server() 自己接传输")
 
-    stdin_stream = anyio.wrap_file(io.TextIOWrapper(in_buffer, encoding="utf-8",
-                                                    errors="replace"))
-    stdout_stream = anyio.wrap_file(io.TextIOWrapper(out_buffer, encoding="utf-8"))
     saved_stdout = sys.stdout
     sys.stdout = sys.stderr          # 此后任何 print() 都只能落到 stderr
     try:
         # 壳侧 import 必须发生在接管**之后**：否则壳里任何一个 import 期的 print
         # 都会成为协议流的第一行，客户端在第 1 行就解析失败。
-        # （不是假设：用假 app_commands.py ＋ flush=True 复现过。）
         _load_shell_actions()
+        if not _HAS_MCP_SDK or anyio is None or stdio_server is None:
+            return _run_stdio_stdlib(in_buffer, out_buffer)
+        stdin_stream = anyio.wrap_file(io.TextIOWrapper(in_buffer, encoding="utf-8",
+                                                        errors="replace"))
+        stdout_stream = anyio.wrap_file(io.TextIOWrapper(out_buffer, encoding="utf-8"))
         anyio.run(_serve, build_server(), stdin_stream, stdout_stream)
     finally:
         sys.stdout = saved_stdout
@@ -409,23 +495,32 @@ def _load_shell_actions() -> List[str]:
     for env_key in ("GUANGSHU_SHELL_DIR", "GUANGSHU_SHELL"):
         env_shell = os.environ.get(env_key, "").strip()
         if env_shell:
-            env_shells.append(Path(env_shell))
+            env_shells.append(Path(env_shell).expanduser().resolve())
 
-    # Respect caller-provided sys.path/PYTHONPATH if app_commands is already resolvable
-    # unless an explicit env override (GUANGSHU_SHELL_DIR / GUANGSHU_SHELL) is set.
-    candidates: List[Path] = list(env_shells)
-    if not env_shells and importlib.util.find_spec("app_commands") is None:
-        candidates.extend([
-            here.parents[3],                                              # Windows 单仓：壳在仓根上一层
-            here.parents[4] / "optiflow-app" / "standalone",              # Mac 拆分仓
-            here.parents[4] / "homework" / "optiflow-app" / "standalone", # Windows 拆分仓 (D:\dev\OptiFlow → D:\homework\optiflow-app)
-            Path(r"D:\光枢\01_代码与主仓\主仓_optiflow-app\standalone"),   # 光枢统一门户联接
-        ])
-    for shell in candidates:
-        if (shell / "app_commands.py").is_file():
-            if str(shell) not in sys.path:
-                sys.path.insert(0, str(shell))
-            break
+    # If an explicit env override is provided, strictly honor it (do not fall through
+    # to importing unrelated app_commands on sys.path).
+    if env_shells:
+        matched_env = next((p for p in env_shells if (p / "app_commands.py").is_file()), None)
+        if matched_env is None:
+            print(
+                f"[mcp] GUANGSHU_SHELL_DIR/GUANGSHU_SHELL 未找到 app_commands.py：{env_shells}",
+                file=sys.stderr,
+            )
+            return []
+        if str(matched_env) not in sys.path:
+            sys.path.insert(0, str(matched_env))
+    elif importlib.util.find_spec("app_commands") is None:
+        candidates: List[Path] = []
+        if len(here.parents) > 3:
+            candidates.append(here.parents[3])  # 单仓：壳在仓根上一层
+        if len(here.parents) > 4:
+            candidates.append(here.parents[4] / "optiflow-app" / "standalone")
+            candidates.append(here.parents[4] / "homework" / "optiflow-app" / "standalone")
+        for shell in candidates:
+            if (shell / "app_commands.py").is_file():
+                if str(shell) not in sys.path:
+                    sys.path.insert(0, str(shell))
+                break
     before = set(COMMANDS)
     for name in ("app_commands", "app_real"):
         try:

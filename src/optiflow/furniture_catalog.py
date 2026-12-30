@@ -506,6 +506,7 @@ def _compute_rotation_and_dims(
     length: float,
     height_m: float,
     best: Optional[Dict[str, Any]],
+    category: str = "",
 ) -> Tuple[float, List[float]]:
     explicit_rot: Optional[float] = None
     for k in ("rotation_z_deg", "rotation_deg", "angle_deg"):
@@ -518,10 +519,11 @@ def _compute_rotation_and_dims(
 
     if explicit_rot is not None:
         rot_z = explicit_rot
-        if best is not None:
+        # Only align 90° local axes for symmetric tables at orthogonal angles;
+        # never mutate explicit facing direction for directional furniture or non-90° angles.
+        if best is not None and category == "table" and min(rot_z % 90.0, 90.0 - (rot_z % 90.0)) < 1e-3:
             cat_dx, cat_dy = float(best["dim_x_m"]), float(best["dim_y_m"])
-            mod180_pre = rot_z % 180.0
-            lx, ly = (length, w) if 45.0 <= mod180_pre <= 135.0 else (w, length)
+            lx, ly = (length, w) if 45.0 <= (rot_z % 180.0) <= 135.0 else (w, length)
             cat_sq = abs(cat_dx - cat_dy) / max(cat_dx, cat_dy, 1e-3) < 0.08
             ir_sq = abs(lx - ly) / max(lx, ly, 1e-3) < 0.08
             if not cat_sq and not ir_sq and (lx > ly) != (cat_dx > cat_dy):
@@ -560,19 +562,25 @@ def match_furniture_item(
     category = _infer_category(item, long_side, short_side, exclude_reason=exclude_reason)
     spec = _CATEGORY_SPECS.get(category, _CATEGORY_SPECS["table"])
     preferred_subs = set(spec["subcategories"])
+    label_low = f"{item.get('name', '')} {item.get('id', '')}".lower()
+    if any(kw in label_low for kw in ("werkbank", "工作台", "实验台", "钳台")):
+        preferred_subs.add("Werkbaenke")
     pool = list(catalog.get("items") or []) if category != "whiteboard" else []
 
     dims_in = item.get("dims_m")
-    has_dims_h = isinstance(dims_in, (list, tuple)) and len(dims_in) >= 3
-    raw_h_val = dims_in[2] if has_dims_h else item.get("height_m")
+    dims_z_val = dims_in[2] if (isinstance(dims_in, (list, tuple)) and len(dims_in) >= 3) else None
     explicit_h: Optional[float] = None
-    try:
-        cand_h = float(raw_h_val) if raw_h_val is not None else None
-        if cand_h is not None and 0.25 <= cand_h <= 2.40:
-            if has_dims_h or bool(item.get("height_explicit")) or abs(cand_h - 0.75) > 0.05:
+    for raw_h_val, from_dims in ((dims_z_val, True), (item.get("height_m"), False)):
+        if raw_h_val is None:
+            continue
+        try:
+            cand_h = float(raw_h_val)
+        except (TypeError, ValueError):
+            continue
+        if 0.25 <= cand_h <= 2.40:
+            if from_dims or bool(item.get("height_explicit")) or abs(cand_h - 0.75) > 0.05:
                 explicit_h = cand_h
-    except (TypeError, ValueError):
-        explicit_h = None
+            break
 
     best: Optional[Dict[str, Any]] = None
     best_score = float("inf")
@@ -597,11 +605,7 @@ def match_furniture_item(
         if not ui_cat or not ui_name:
             ui_cat, ui_name = _fallback_ui_identity(str(best.get("category") or ""), subcategory, matched_file, matched_name)
     else:
-        explicit_h = item.get("height_m")
-        if category == "table" and explicit_h is not None and 0.65 <= float(explicit_h) <= 0.85:
-            height_m = round(float(explicit_h), 3)
-        else:
-            height_m = float(spec["default_h"])
+        height_m = round(explicit_h, 3) if explicit_h is not None else float(spec["default_h"])
         matched_file = matched_name = subcategory = catalog_dims = score_out = None
         match_source = "heuristic"
         ui_cat = ui_name = ""
@@ -632,7 +636,7 @@ def match_furniture_item(
 
     tier = fallback_chain[0]
     has_explicit_rot = any(item.get(k) is not None for k in ("rotation_z_deg", "rotation_deg", "angle_deg"))
-    rot_z, target_dims = _compute_rotation_and_dims(item, w, length, height_m, best if tier == TIER_B else None)
+    rot_z, target_dims = _compute_rotation_and_dims(item, w, length, height_m, best if tier == TIER_B else None, category=category)
     if (
         tier == TIER_B
         and best is not None

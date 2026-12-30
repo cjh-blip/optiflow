@@ -231,6 +231,8 @@ def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Dict[str, A
 
     if provider == "gemini":
         configured = bool(enabled and api_key and model)
+    elif preset is not None and bool(preset.get("requires_api_key")):
+        configured = bool(enabled and base_url and model and api_key)
     else:
         configured = bool(enabled and base_url and model)
 

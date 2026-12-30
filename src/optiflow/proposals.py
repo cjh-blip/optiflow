@@ -127,8 +127,10 @@ def _flatten_leaf_fields(data: dict[str, Any], prefix: str = "") -> dict[str, An
     for key in sorted(data.keys()):
         val = data[key]
         field = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(val, dict) and val:
-            out.update(_flatten_leaf_fields(val, field))
+        if isinstance(val, dict):
+            if val:
+                out.update(_flatten_leaf_fields(val, field))
+            # Skip empty dict {} so it does not emit phantom diff rows.
         else:
             out[field] = deepcopy(val)
     return out
@@ -160,13 +162,31 @@ def _build_conflict_diff(
         _apply_safe_actions(proposed_state, actions)
 
     flat_patch = _flatten_leaf_fields(effective_patch)
+    seen_fields: set[str] = set()
     diff_rows: list[dict[str, Any]] = []
     for field in sorted(flat_patch.keys()):
+        # Detect scalar<->dict replacement so the original scalar value is not hidden as None.
+        cur_parent: Any = current_state
+        scalar_prefix = ""
+        parts = field.split(".")
+        for i, part in enumerate(parts[:-1]):
+            if isinstance(cur_parent, dict) and part in cur_parent:
+                nxt = cur_parent[part]
+                if nxt is not None and not isinstance(nxt, dict):
+                    scalar_prefix = ".".join(parts[: i + 1])
+                    break
+                cur_parent = nxt
+            else:
+                break
+        eff_field = scalar_prefix or field
+        if eff_field in seen_fields:
+            continue
+        seen_fields.add(eff_field)
         diff_rows.append(
             {
-                "field": field,
-                "current": _get_nested_field(current_state, field),
-                "proposed": _get_nested_field(proposed_state, field),
+                "field": eff_field,
+                "current": _get_nested_field(current_state, eff_field),
+                "proposed": _get_nested_field(proposed_state, eff_field),
             }
         )
     return effective_patch, diff_rows
@@ -441,8 +461,9 @@ class ProposalStore:
                 )
                 current_state = deepcopy(slot.get("official_state") or {})
                 current_checksum = _canonical_state_sha256(current_state)
-                base_checksum = str(proposal.get("base_checksum") or "")
-                if not base_checksum:
+                if stale_expected == prop_base_rev and proposal.get("base_checksum"):
+                    base_checksum = str(proposal.get("base_checksum") or "")
+                else:
                     hist_match = next(
                         (
                             h.get("official_state")
@@ -451,8 +472,10 @@ class ProposalStore:
                         ),
                         None,
                     )
-                    base_checksum = _canonical_state_sha256(
-                        hist_match if isinstance(hist_match, dict) else {}
+                    base_checksum = (
+                        _canonical_state_sha256(hist_match)
+                        if isinstance(hist_match, dict)
+                        else ""
                     )
                 proposal_patch, diff_rows = _build_conflict_diff(
                     current_state,
@@ -477,7 +500,8 @@ class ProposalStore:
 
             now = _utc_now()
             prev_rev = actual_rev
-            overridden_from_rev = actual_rev if force_override else None
+            did_override = bool(force_override and is_stale_mismatch)
+            overridden_from_rev = actual_rev if did_override else None
             slot["history"].append(
                 {
                     "rev": prev_rev,
@@ -485,7 +509,7 @@ class ProposalStore:
                     "official_state": deepcopy(slot["official_state"]),
                     "proposal_id": proposal_id,
                     "accepted_at": now,
-                    "forced_override": bool(force_override),
+                    "forced_override": did_override,
                     "overridden_from_rev": overridden_from_rev,
                 }
             )

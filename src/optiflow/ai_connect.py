@@ -74,6 +74,20 @@ def _quote_arg(value: str) -> str:
     return value
 
 
+def _is_frozen_backend(python_executable: str | None = None) -> bool:
+    if python_executable:
+        return Path(python_executable).name.lower().startswith("guangshubackend")
+    return bool(getattr(sys, "frozen", False))
+
+
+def _frozen_cli_target(python_executable: str | None = None) -> tuple[str, list[str]]:
+    exe_path = Path(python_executable or sys.executable).resolve()
+    cmd_path = exe_path.parent / "guangshu.cmd"
+    if cmd_path.is_file():
+        return str(cmd_path), []
+    return str(exe_path), ["--tool", "guangshu_cli.py"]
+
+
 def build_mcp_config(
     *,
     python_executable: str | None = None,
@@ -81,6 +95,17 @@ def build_mcp_config(
 ) -> dict[str, Any]:
     """Build standard MCP stdio client configuration for OptiFlow."""
     env: dict[str, str] = {"GUANGSHU_MCP_PLATFORM_ONLY": "1"} if platform_only else {}
+    if _is_frozen_backend(python_executable):
+        cmd, prefix_args = _frozen_cli_target(python_executable)
+        return {
+            "mcpServers": {
+                "optiflow": {
+                    "command": cmd,
+                    "args": [*prefix_args, "mcp", "--transport", "stdio"],
+                    "env": env,
+                }
+            }
+        }
     return {
         "mcpServers": {
             "optiflow": {
@@ -94,6 +119,15 @@ def build_mcp_config(
 
 def build_cli_examples(*, python_executable: str | None = None) -> dict[str, str]:
     """Return ready-to-run shell command strings for inspecting and calling OptiFlow."""
+    if _is_frozen_backend(python_executable):
+        cmd, prefix_args = _frozen_cli_target(python_executable)
+        base = " ".join(_quote_arg(x) for x in [cmd, *prefix_args])
+        return {
+            "describe": f"{base} describe",
+            "overview": f"{base} overview",
+            "call_readonly": f"{base} call service.capabilities",
+            "mcp_stdio": f"{base} mcp --transport stdio",
+        }
     py = _quote_arg(_resolved_python(python_executable))
     return {
         "describe": f"{py} -m optiflow.commands show plan.summary",
