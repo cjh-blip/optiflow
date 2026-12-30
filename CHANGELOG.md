@@ -3,6 +3,16 @@
 > 版本号以 `CHANGELOG.md` 顶部为准；只有合入 `main` 时才对外发版。
 > 口径：PATCH 只修 bug，MINOR 加能力（旧产物照读），MAJOR 断兼容。
 
+## v1.15.0 (2026-12-30)
+- **LLM 预设配置表与照明工程术语表注入（`src/optiflow/llm_client.py`、`src/optiflow/assistant_chat.py`）**：
+  - 新增 `LLM_PRESETS` 7 组预设（`magpie` 本地 Magpie 网关、`deepseek`、`qwen`、`openai`、`gemini`、`ollama`、`custom`）与 `get_llm_preset()`，`resolve_llm_config()` 支持按 `preset` 填充默认端点与模型，同时维持离线默认不外发与回环地址 `ProxyHandler({})` 清代理护栏；
+  - 新增 `LIGHTING_GLOSSARY`（覆盖 `Eav` / `U0` / `LPD` / `UGR` / `C0` / `DALI` / `CRI/Ra` / `CCT` / `MF` / `IES` / `STF` / `GB/T 50034-2024` / `S/Hm`）与 `get_lighting_glossary_prompt()`，并注入 `assistant_chat._SYSTEM_PROMPT`。
+- **提案冲突并排差异与强行覆盖采纳（`src/optiflow/proposals.py`、`src/optiflow/api.py`）**：
+  - 增强 `StaleConflictError` 携带 `current_state`、`proposal_patch`、`diff_rows`（每行 `{field, current, proposed}`）、`base_checksum`、`current_checksum` 与 `to_dict()`；
+  - `ProposalStore.accept_proposal(...)` 新增可选 `force_override: bool = False`，开启时允许将过期/待审提案叠加至当前槽位并记录 `forced_override=True` 与 `overridden_from_rev`，可无缝配合 `undo_slot` 回滚；默认 `False` 保持既有 `409 STALE_CONFLICT` 语义 100% 不变。
+- **MCP 工具失败双保险契约（`src/optiflow/mcp.py`、`tests/test_v21_platform.py`）**：
+  - 新增零外部依赖辅助函数 `build_tool_error_payload()` 与 `format_tool_result_dict()`；`call_tool()` 全部失败路径（含未知工具、入参错误、命令异常与返回 `{"ok": False, ...}` 的软失败）统一返回结构化 JSON `{"ok": False, "error": ...}` 与 MCP 协议 `isError=True`，避免外部 AI Agent 将报错误判为成功。
+
 ## v1.14.0 — 2026-12-30
 - **协作外壳 Phase 1–3（`src/optiflow/{event_bus,run_assets,human_auth,proposals,ai_connect}.py`、`workflow.py`、`api.py`、`shell.py`、`web/index.html`、`SKILL.md`、`tests/test_collab_*.py`）**：
   - **Phase 1（事件流与资产隔离）**：新增纯标准库 `EventBus`（`<state_root>/runs/events.jsonl` 与按 `run_id` 镜像，重启续接单调 `seq`，输出 SSE `text/event-stream`）与 `RunAssetStore`（`runs/<run_id>/assets/` 强隔离 + 原子写 `assets_manifest.json` + 白名单路径解析防穿越 + `images_dict_for_report`），并在 `WorkflowService` 自动发射 `workflow.{created,stage,status,receipt}` 事件。

@@ -111,6 +111,67 @@ def _apply_safe_actions(state: dict[str, Any], actions: list[dict[str, Any]]) ->
                 criteria[k] = deepcopy(v)
 
 
+def _canonical_state_sha256(state: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        state if isinstance(state, dict) else {},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return sha256_bytes(canonical)
+
+
+def _flatten_leaf_fields(data: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Flatten nested dict keys into dotted field paths for side-by-side diffs."""
+    out: dict[str, Any] = {}
+    for key in sorted(data.keys()):
+        val = data[key]
+        field = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(val, dict) and val:
+            out.update(_flatten_leaf_fields(val, field))
+        else:
+            out[field] = deepcopy(val)
+    return out
+
+
+def _get_nested_field(data: dict[str, Any], dotted_field: str) -> Any:
+    cur: Any = data
+    for part in dotted_field.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return deepcopy(cur)
+
+
+def _build_conflict_diff(
+    current_state: dict[str, Any],
+    patch: dict[str, Any],
+    actions: list[dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Build effective proposal patch and side-by-side diff rows against current_state."""
+    effective_patch: dict[str, Any] = deepcopy(patch) if isinstance(patch, dict) else {}
+    if isinstance(actions, list) and actions:
+        _apply_safe_actions(effective_patch, actions)
+
+    proposed_state = deepcopy(current_state) if isinstance(current_state, dict) else {}
+    if isinstance(patch, dict):
+        _deep_merge(proposed_state, patch)
+    if isinstance(actions, list) and actions:
+        _apply_safe_actions(proposed_state, actions)
+
+    flat_patch = _flatten_leaf_fields(effective_patch)
+    diff_rows: list[dict[str, Any]] = []
+    for field in sorted(flat_patch.keys()):
+        diff_rows.append(
+            {
+                "field": field,
+                "current": _get_nested_field(current_state, field),
+                "proposed": _get_nested_field(proposed_state, field),
+            }
+        )
+    return effective_patch, diff_rows
+
+
 def _canonical_payload_sha256(
     patch: dict[str, Any],
     actions: list[dict[str, Any]],
@@ -135,11 +196,42 @@ class StaleConflictError(RuntimeError):
         slot_key: str,
         expected_rev: int,
         actual_rev: int,
+        *,
+        current_state: dict[str, Any] | None = None,
+        proposal_patch: dict[str, Any] | None = None,
+        diff_rows: list[dict[str, Any]] | None = None,
+        base_checksum: str = "",
+        current_checksum: str = "",
     ) -> None:
         super().__init__(message)
         self.slot_key = slot_key
         self.expected_rev = expected_rev
         self.actual_rev = actual_rev
+        self.current_state: dict[str, Any] = (
+            deepcopy(current_state) if isinstance(current_state, dict) else {}
+        )
+        self.proposal_patch: dict[str, Any] = (
+            deepcopy(proposal_patch) if isinstance(proposal_patch, dict) else {}
+        )
+        self.diff_rows: list[dict[str, Any]] = (
+            deepcopy(diff_rows) if isinstance(diff_rows, list) else []
+        )
+        self.base_checksum = str(base_checksum or "")
+        self.current_checksum = str(current_checksum or "")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "error": str(self),
+            "code": self.code,
+            "slot_key": self.slot_key,
+            "expected_rev": self.expected_rev,
+            "actual_rev": self.actual_rev,
+            "current_state": deepcopy(self.current_state),
+            "proposal_patch": deepcopy(self.proposal_patch),
+            "diff_rows": deepcopy(self.diff_rows),
+            "base_checksum": self.base_checksum,
+            "current_checksum": self.current_checksum,
+        }
 
 
 class ProposalStore:
@@ -223,6 +315,7 @@ class ProposalStore:
             patch_dict = deepcopy(patch) if isinstance(patch, dict) else {}
             bound_base_rev = int(slot["rev"]) if base_rev is None else int(base_rev)
             payload_sha256 = _canonical_payload_sha256(patch_dict, actions)
+            base_checksum = _canonical_state_sha256(slot.get("official_state") or {})
             now = _utc_now()
 
             proposal: dict[str, Any] = {
@@ -240,6 +333,7 @@ class ProposalStore:
                 "status": "pending",
                 "base_rev": bound_base_rev,
                 "base_rev_label": f"r{bound_base_rev}",
+                "base_checksum": base_checksum,
                 "patch": patch_dict,
                 "intent_text": intent_text,
                 "actions": actions,
@@ -255,6 +349,8 @@ class ProposalStore:
                 "accepted_at": None,
                 "accepted_rev": None,
                 "accept_note": "",
+                "forced_override": False,
+                "overridden_from_rev": None,
                 "rejected_at": None,
                 "reject_note": "",
                 "undone_at": None,
@@ -312,13 +408,15 @@ class ProposalStore:
         *,
         expected_base_rev: int | None = None,
         note: str = "",
+        force_override: bool = False,
     ) -> dict[str, Any]:
-        """Accept a pending proposal with optimistic locking on its own slot."""
+        """Accept a pending (or stale when force_override=True) proposal on its slot."""
         with self._lock:
             if proposal_id not in self._data["proposals"]:
                 raise KeyError(proposal_id)
             proposal = self._data["proposals"][proposal_id]
-            if proposal["status"] != "pending":
+            allowed_statuses = ("pending", "stale") if force_override else ("pending",)
+            if proposal["status"] not in allowed_statuses:
                 raise ValueError(
                     f"Proposal {proposal_id} is not pending (status={proposal['status']})"
                 )
@@ -332,13 +430,34 @@ class ProposalStore:
             actual_rev = int(slot["rev"])
             prop_base_rev = int(proposal["base_rev"])
             exp_rev = None if expected_base_rev is None else int(expected_base_rev)
-            if actual_rev != prop_base_rev or (
+            is_stale_mismatch = actual_rev != prop_base_rev or (
                 exp_rev is not None and actual_rev != exp_rev
-            ):
+            )
+            if is_stale_mismatch and not force_override:
                 stale_expected = (
                     exp_rev
                     if (exp_rev is not None and actual_rev != exp_rev)
                     else prop_base_rev
+                )
+                current_state = deepcopy(slot.get("official_state") or {})
+                current_checksum = _canonical_state_sha256(current_state)
+                base_checksum = str(proposal.get("base_checksum") or "")
+                if not base_checksum:
+                    hist_match = next(
+                        (
+                            h.get("official_state")
+                            for h in slot.get("history") or []
+                            if int(h.get("rev", -1)) == stale_expected
+                        ),
+                        None,
+                    )
+                    base_checksum = _canonical_state_sha256(
+                        hist_match if isinstance(hist_match, dict) else {}
+                    )
+                proposal_patch, diff_rows = _build_conflict_diff(
+                    current_state,
+                    proposal.get("patch") if isinstance(proposal.get("patch"), dict) else {},
+                    proposal.get("actions") if isinstance(proposal.get("actions"), list) else [],
                 )
                 proposal["status"] = "stale"
                 proposal["updated_at"] = _utc_now()
@@ -349,10 +468,16 @@ class ProposalStore:
                     slot_key=slot_key,
                     expected_rev=stale_expected,
                     actual_rev=actual_rev,
+                    current_state=current_state,
+                    proposal_patch=proposal_patch,
+                    diff_rows=diff_rows,
+                    base_checksum=base_checksum,
+                    current_checksum=current_checksum,
                 )
 
             now = _utc_now()
             prev_rev = actual_rev
+            overridden_from_rev = actual_rev if force_override else None
             slot["history"].append(
                 {
                     "rev": prev_rev,
@@ -360,6 +485,8 @@ class ProposalStore:
                     "official_state": deepcopy(slot["official_state"]),
                     "proposal_id": proposal_id,
                     "accepted_at": now,
+                    "forced_override": bool(force_override),
+                    "overridden_from_rev": overridden_from_rev,
                 }
             )
 
@@ -377,6 +504,8 @@ class ProposalStore:
             proposal["accepted_at"] = now
             proposal["accept_note"] = str(note or "")
             proposal["accepted_rev"] = new_rev
+            proposal["forced_override"] = bool(force_override)
+            proposal["overridden_from_rev"] = overridden_from_rev
             proposal["updated_at"] = now
 
             self._persist()
@@ -386,6 +515,8 @@ class ProposalStore:
                 "prev_rev": prev_rev,
                 "new_rev": new_rev,
                 "new_rev_label": f"r{new_rev}",
+                "forced_override": bool(force_override),
+                "overridden_from_rev": overridden_from_rev,
             }
 
     def reject_proposal(

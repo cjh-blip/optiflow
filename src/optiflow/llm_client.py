@@ -28,6 +28,104 @@ GEMINI_DEFAULT_MODEL = "gemini-helium"
 GEMINI_API_REVISION = "2026-05-20"
 OPENAI_DEFAULT_MODEL = "group/deepseek"
 
+LLM_PRESETS: Dict[str, Dict[str, Any]] = {
+    "magpie": {
+        "id": "magpie",
+        "label": "本地 Magpie 网关",
+        "provider": "openai_compat",
+        "base_url": "http://127.0.0.1:3425/v1",
+        "model": "group/deepseek",
+        "requires_api_key": False,
+        "local": True,
+    },
+    "deepseek": {
+        "id": "deepseek",
+        "label": "DeepSeek 官方 API",
+        "provider": "openai_compat",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "requires_api_key": True,
+        "local": False,
+    },
+    "qwen": {
+        "id": "qwen",
+        "label": "通义千问 (DashScope)",
+        "provider": "openai_compat",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen-plus",
+        "requires_api_key": True,
+        "local": False,
+    },
+    "openai": {
+        "id": "openai",
+        "label": "OpenAI",
+        "provider": "openai_compat",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "requires_api_key": True,
+        "local": False,
+    },
+    "gemini": {
+        "id": "gemini",
+        "label": "Google Gemini (Interactions API)",
+        "provider": "gemini",
+        "base_url": "https://generativelanguage.googleapis.com",
+        "model": "gemini-helium",
+        "requires_api_key": True,
+        "local": False,
+    },
+    "ollama": {
+        "id": "ollama",
+        "label": "本地 Ollama",
+        "provider": "openai_compat",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "qwen2.5:14b",
+        "requires_api_key": False,
+        "local": True,
+    },
+    "custom": {
+        "id": "custom",
+        "label": "自定义 OpenAI 兼容网关",
+        "provider": "openai_compat",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "requires_api_key": True,
+        "local": False,
+    },
+}
+
+LIGHTING_GLOSSARY: Dict[str, str] = {
+    "Eav": "平均照度 / 维持平均照度（单位 lx），工作面全部测点照度的算术平均值，用于核对房间基础亮度是否达标。",
+    "U0": "照度均匀度（Emin / Eav，无量纲 0~1），衡量工作面明暗过渡是否平顺，办公/会议室通常要求 >= 0.60。",
+    "LPD": "照明功率密度（单位 W/m²），单位面积照明安装功率（含镇流器/驱动功耗），用于核对节能现行值与目标值。",
+    "UGR": "统一眩光值（Unified Glare Rating），评价室内直接不舒适眩光，常见限值为 19（办公/会议/教室）或 22。",
+    "C0": "配光曲线 C0 参考平面及安装朝向角（°），决定非对称/条形/偏光灯具主光束投射方向，错转 90° 会显著拉低 U0。",
+    "DALI": "数字可寻址照明接口（IEC 62386），支持单灯/分组精细调光与场景控制，可在不换灯具前提下压缩过照与 LPD。",
+    "CRI/Ra": "一般显色指数（满分 100），反映光源还原物体真实色彩的能力，长期工作/会议场所通常要求 Ra >= 80。",
+    "CCT": "相关色温（单位 K），如 3000K 暖白、4000K 中性白、5000K 冷白，影响视觉氛围与光效。",
+    "MF": "维护系数（Maintenance Factor），考虑光源光衰与灯具/房间积尘的折减系数，室内清洁环境通常取 0.80（GB/T 50034-2024 4.1.4）。",
+    "IES": "北美照明工程学会光度数据文件（.ies），记录灯具空间光强分布、光通量与功率，是点对点照度计算和 DIALux 仿真的光度依据。",
+    "STF": "DIALux 标准传输格式（.stf），用于向 DIALux 传递房间几何轮廓、净高、反射比与灯位坐标。",
+    "GB/T 50034-2024": "现行中国国家标准《建筑照明设计标准》，规定各类建筑空间的 Eav、U0、UGR、Ra、LPD 等限值与维护系数口径。",
+    "S/Hm": "灯具距高比（灯具间距 S 与安装计算高度 Hm 之比），超过灯具最大允许距高比时会在灯间形成明显暗区。",
+}
+
+
+def get_lighting_glossary_prompt() -> str:
+    """生成可直接注入大模型 system prompt 的照明专业术语速查段。"""
+    lines = ["【照明工程核心术语表（GB/T 50034-2024 口径）】"]
+    for term, desc in LIGHTING_GLOSSARY.items():
+        lines.append(f"- {term}：{desc}")
+    return "\n".join(lines)
+
+
+def get_llm_preset(name: str) -> Optional[Dict[str, Any]]:
+    """按预设名获取配置副本（大小写不敏感），不存在返回 None。"""
+    key = str(name or "").strip().lower()
+    preset = LLM_PRESETS.get(key)
+    return dict(preset) if preset is not None else None
+
+
 _GOOGLE_OFFICIAL_HOSTS = {"generativelanguage.googleapis.com"}
 
 
@@ -75,6 +173,16 @@ def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Dict[str, A
     否则默认保持 ``openai_compat``，避免宿主机 ``GEMINI_API_KEY`` 污染离线基线测试。
     """
     ov = dict(override or {})
+    preset_key = str(ov.get("preset") or "").strip().lower()
+    preset = LLM_PRESETS.get(preset_key) if preset_key else None
+    if preset is not None:
+        if not str(ov.get("provider") or "").strip():
+            ov["provider"] = preset["provider"]
+        if not str(ov.get("base_url") or "").strip():
+            ov["base_url"] = preset["base_url"]
+        if not str(ov.get("model") or "").strip():
+            ov["model"] = preset["model"]
+
     has_env_gemini_key = bool(
         (os.environ.get("GEMINI_API_KEY") or "").strip()
         or (os.environ.get("GOOGLE_API_KEY") or "").strip()

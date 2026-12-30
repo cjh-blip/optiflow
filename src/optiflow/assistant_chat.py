@@ -16,7 +16,12 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .gb_rag import search_gb_clauses
 from .intent_actions import _build_diff, _sanitize_actions, parse_controlled_intent
-from .llm_client import GEMINI_DEFAULT_MODEL, chat_multimodal_json, resolve_llm_config
+from .llm_client import (
+    GEMINI_DEFAULT_MODEL,
+    chat_multimodal_json,
+    get_lighting_glossary_prompt,
+    resolve_llm_config,
+)
 
 ASSISTANT_CHAT_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -63,7 +68,7 @@ ASSISTANT_CHAT_SCHEMA: Dict[str, Any] = {
     "required": ["reply", "follow_ups"],
 }
 
-_SYSTEM_PROMPT = (
+_BASE_SYSTEM_PROMPT = (
     "你是光枢（Guangshu）的照明设计助手，擅长用简洁自然的简体中文帮设计师和新手解决照明问题。\n"
     "你可以同时处理：新手引导、房间用途判断、图纸/热力图/C0/UGR/照片/PDF 审图、GB/T 50034-2024 标准问答、"
     "以及受控参数建议。\n"
@@ -74,6 +79,7 @@ _SYSTEM_PROMPT = (
     "绝不输出改写 IR/STF/文件的动作。\n"
     "4. follow_ups 给 2-3 条简短可点击的下一步建议。"
 )
+_SYSTEM_PROMPT = f"{_BASE_SYSTEM_PROMPT}\n\n{get_lighting_glossary_prompt()}"
 
 
 def _build_offline_reply(

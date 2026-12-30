@@ -531,20 +531,16 @@ class _Handler(BaseHTTPRequestHandler):
                 body = self._read_optional_json()
                 exp_raw = body.get("expected_base_rev")
                 expected_base_rev = int(exp_raw) if exp_raw is not None else None
+                force_override = bool(body.get("force_override", False))
                 try:
                     res = self.proposals.accept_proposal(
                         proposal_id,
                         expected_base_rev=expected_base_rev,
                         note=str(body.get("note") or ""),
+                        force_override=force_override,
                     )
                 except StaleConflictError as exc:
-                    self._send(409, {
-                        "error": str(exc),
-                        "code": "STALE_CONFLICT",
-                        "slot_key": exc.slot_key,
-                        "expected_rev": exc.expected_rev,
-                        "actual_rev": exc.actual_rev,
-                    })
+                    self._send(409, exc.to_dict())
                     return
                 self.event_bus.emit(
                     "proposal.accepted",
@@ -554,6 +550,8 @@ class _Handler(BaseHTTPRequestHandler):
                         "prev_rev": res["prev_rev"],
                         "new_rev": res["new_rev"],
                         "new_rev_label": res["new_rev_label"],
+                        "forced_override": res.get("forced_override", False),
+                        "overridden_from_rev": res.get("overridden_from_rev"),
                     },
                     run_id=res["proposal"].get("run_id"),
                 )

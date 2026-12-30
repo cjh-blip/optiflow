@@ -42,15 +42,45 @@ import json
 import os
 import sys
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import anyio
-import mcp.types as types
-from mcp.server.lowlevel import Server
-from mcp.server.stdio import stdio_server
+try:
+    import anyio
+    import mcp.types as types
+    from mcp.server.lowlevel import Server
+    from mcp.server.stdio import stdio_server
+    _HAS_MCP_SDK = True
+except ImportError:  # pragma: no cover - minimal env without mcp/anyio
+    anyio = None  # type: ignore[assignment]
+    types = None  # type: ignore[assignment]
+    Server = Any  # type: ignore[misc, assignment]
+    stdio_server = None  # type: ignore[assignment]
+    _HAS_MCP_SDK = False
 
 from .commands import COMMANDS, Command, call
+
+
+@dataclass
+class _FallbackTextContent:
+    type: str
+    text: str
+
+    def model_dump(self) -> Dict[str, Any]:
+        return {"type": self.type, "text": self.text}
+
+
+@dataclass
+class _FallbackCallToolResult:
+    content: List[_FallbackTextContent]
+    isError: bool = False  # noqa: N815 - matches MCP protocol field name
+
+    def model_dump(self) -> Dict[str, Any]:
+        return {
+            "content": [c.model_dump() for c in self.content],
+            "isError": self.isError,
+        }
 
 SERVER_NAME = "optiflow"
 SERVER_VERSION = "0.0.1"
@@ -153,20 +183,81 @@ def _public_tools() -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------- 调用派发
-def _tool_result(payload: Any, is_error: bool = False) -> types.CallToolResult:
+def build_tool_error_payload(
+    error: str,
+    *,
+    code: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build a consistent structured MCP tool error payload with ``ok=False``."""
+    payload: Dict[str, Any] = {"ok": False, "error": str(error)}
+    if code:
+        payload["code"] = str(code)
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if k not in ("ok", "error"):
+                payload[k] = v
+    return payload
+
+
+def format_tool_result_dict(
+    payload: Any,
+    *,
+    is_error: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Normalize a tool return payload into MCP ``CallToolResult`` dict form.
+
+    Zero external dependency helper:
+    - Any explicit ``is_error=True`` OR a dict payload with ``payload.get("ok") is False``
+      yields BOTH structured JSON ``{"ok": False, "error": ...}`` AND ``isError: True``.
+    - Normal successful payloads preserve their exact JSON representation with ``isError: False``.
+    """
+    detected_error = bool(is_error) or (
+        isinstance(payload, dict) and payload.get("ok") is False
+    )
+    if detected_error:
+        if isinstance(payload, dict):
+            normalized: Any = dict(payload)
+            normalized["ok"] = False
+            if not normalized.get("error"):
+                normalized["error"] = str(normalized.get("message") or "tool execution failed")
+        else:
+            normalized = build_tool_error_payload(str(payload))
+    else:
+        normalized = payload
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(normalized, ensure_ascii=False, indent=2),
+            }
+        ],
+        "isError": detected_error,
+    }
+
+
+def _tool_result(payload: Any, is_error: bool = False) -> Any:
     """与旧版同一形状：一个 text content，正文是 pretty JSON。
 
     保持这个形状不只是兼容——模型读 JSON 文本比读结构化块省事，而且测试能把
     `content[0]["text"]` 直接 `json.loads` 回来对账。
+    失败路径恒同时带结构化 `{"ok": False, "error": ...}` 与 MCP 协议 `isError=True`。
     """
-    return types.CallToolResult(
-        content=[types.TextContent(type="text",
-                                   text=json.dumps(payload, ensure_ascii=False, indent=2))],
-        isError=is_error,
+    formatted = format_tool_result_dict(payload, is_error=is_error)
+    text = formatted["content"][0]["text"]
+    err_flag = bool(formatted["isError"])
+    if _HAS_MCP_SDK and types is not None:
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=text)],
+            isError=err_flag,
+        )
+    return _FallbackCallToolResult(
+        content=[_FallbackTextContent(type="text", text=text)],
+        isError=err_flag,
     )
 
 
-def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> types.CallToolResult:
+def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
     """同步派发一条 tools/call。工具名不认识 = **普通工具错误**，不是协议错误。
 
     不认识的工具名（例如刚删掉的 `optiflow_capabilities`）走 `isError` 的 result：
@@ -174,21 +265,52 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> types.Ca
     然后放弃。这条纪律与删工具同时成立——删掉名字不等于让老客户端撞墙。
     """
     if name not in COMMANDS:
-        return _tool_result({"error": f"没有工具 {name!r}",
-                             "available": sorted(COMMANDS)}, is_error=True)
+        return _tool_result(
+            build_tool_error_payload(
+                f"没有工具 {name!r}",
+                code="UNKNOWN_TOOL",
+                extra={"available": sorted(COMMANDS)},
+            ),
+            is_error=True,
+        )
     args = arguments or {}
     if not isinstance(args, dict):
-        return _tool_result({"error": "arguments 必须是对象，且键名与 inputSchema 一致"},
-                            is_error=True)
+        return _tool_result(
+            build_tool_error_payload(
+                "arguments 必须是对象，且键名与 inputSchema 一致",
+                code="INVALID_ARGUMENTS",
+            ),
+            is_error=True,
+        )
     try:
         return _tool_result(call(name, args))
     except KeyError as exc:
-        return _tool_result({"error": f"缺少参数或对象不存在：{exc}"}, is_error=True)
+        return _tool_result(
+            build_tool_error_payload(
+                f"缺少参数或对象不存在：{exc}",
+                code="MISSING_OR_NOT_FOUND",
+            ),
+            is_error=True,
+        )
     except (ValueError, RuntimeError, OSError) as exc:
         # OSError 也要收：`path` 类参数指向不存在的文件时，异常从 handler 里抛出来，
         # 不在这里接住就会变成 SDK 的兜底错误——那告诉模型「服务器出了个错」，而事实是
         # 「你把路径写错了」。它应该读到原因并自己改正。
-        return _tool_result({"error": f"{type(exc).__name__}: {exc}"}, is_error=True)
+        return _tool_result(
+            build_tool_error_payload(
+                f"{type(exc).__name__}: {exc}",
+                code=type(exc).__name__,
+            ),
+            is_error=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 工具执行期任何异常都按工具失败返回 isError=True
+        return _tool_result(
+            build_tool_error_payload(
+                f"{type(exc).__name__}: {exc}",
+                code=type(exc).__name__,
+            ),
+            is_error=True,
+        )
 
 
 # -------------------------------------------------------------------- SDK 服务端
@@ -200,6 +322,8 @@ def build_server() -> Server:
     让 jsonschema 抢在前面校验，会把模型最常见的写法（数字发成字符串）判成非法，
     并且报错只剩一句 "Input validation error"，把注册表辛苦写的提示全丢掉。
     """
+    if not _HAS_MCP_SDK or types is None:
+        raise RuntimeError("运行 MCP stdio 服务端需要安装官方 mcp 与 anyio 依赖")
     server: Server = Server(SERVER_NAME, version=SERVER_VERSION)
 
     @server.list_tools()
@@ -230,6 +354,8 @@ def run_stdio() -> int:
     stdout 的接管顺序很关键：先把 `sys.stdout.buffer` 抓在手里交给 SDK，再把
     `sys.stdout` 指到 stderr。反过来做，SDK 拿到的就是 stderr，客户端一个字节都收不到。
     """
+    if not _HAS_MCP_SDK or anyio is None or stdio_server is None:
+        raise RuntimeError("运行 MCP stdio 服务端需要安装官方 mcp 与 anyio 依赖")
     out_buffer = getattr(sys.stdout, "buffer", None)
     in_buffer = getattr(sys.stdin, "buffer", None)
     if out_buffer is None or in_buffer is None:
